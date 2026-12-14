@@ -54,7 +54,7 @@
 #define EVENT_HOOK      "/usr/km/event"
 #define HOLD_DIR        "/var/run/km/hold"
 #define STATE_DIR       "/var/run/km"
-#define CMD_FIFO        "/var/run/km/power.cmd"   /* pir on|off, pir_sens <n>, dbg, max <s>, reveil <s> */
+#define CMD_FIFO        "/var/run/km/power.cmd"   /* pir on|off, pir_sens <n>, dbg, max <s>, reveil <s>, led add|del <n> */
 #define ECO_VOLT_MV     3650    /* seuil mode économie (~15 % Li-ion hors USB) */
 #define WIFI_CONF       "/usr/km/wifi.conf"     /* SSID=… PSK=… */
 
@@ -528,10 +528,11 @@ static struct {
     /* -C cloud.conf : identité kp2p donnée à la puce, qui tient alors elle-même la connexion de
        maintien vers le serveur (kmcloud sur le réseau local) et rallume le SoC sur demande */
     int cloud, p2p_online, cfg_req, cloud_fait;
+    int reason;                        /* cause du réveil (GET_WAKUP_RESON) */
     long cloud_envoi;                  /* heure d'envoi de la séquence cloud (ms) */
     const char *cfg_v2;                /* -K : configuration MCU V2, 5 lignes JSON (PART1..5) */
     char sn[32], modele[32], version[32], hwcode[32], vendeur[16], capacites[96], region[16];
-} D = { 0, 15, 600, 0, { 14400 }, 1, 0, 0, 0, 0, "", "", 0, 0, 0, 0, 0, 0, 0, NULL, "", "", "", "", "JUAN", "", "" };
+} D = { .min_awake_s = 15, .max_awake_s = 600, .wake_times = { 14400 }, .n_wake_times = 1, .vendeur = "JUAN" };
 
 static void load_wifi_conf(const char *path)
 {
@@ -802,6 +803,15 @@ static void on_net(int type, const uint8_t *raw)
     switch (type) {
     case 0: case 3:   /* connecté / état : IP à +8, passerelle à +0xc */
         hexdump(type ? "état Wi-Fi connecté" : "Wi-Fi connecté", raw + 8, 8);
+        /* Déjà associée au démarrage (réponse à GET_WLAN_STATUS) : la puce a dormi appairée, avec sa
+           session de maintien, qu'elle garde. Elle ne la signalera donc pas (P_P2P_STATUS n'arrive qu'à
+           une nouvelle connexion) et standby() la croirait perdue (puce désappairée, Wi-Fi coupé).
+           Sauf réveil NetExcept (session perdue) ou PowerUp : la puce le dit par la cause du réveil. */
+        if (type == 3 && D.daemon && D.cloud && !D.p2p_online && le32(raw + 8) &&
+            D.reason != 11 && D.reason != 16) {
+            D.p2p_online = 1;
+            LOG("puce restée connectée pendant la veille : session de maintien conservée");
+        }
         if (D.daemon && le32(raw + 8)) net_configure(raw + 8, raw + 12, NULL);
         break;
     case 103:         /* type 7 sous-type 3 : IP, passerelle, masque */
@@ -1003,6 +1013,16 @@ static void cmd_fifo_line(char *line)
     } else if (!strncmp(line, "reveil ", 7)) {       /* prochain réveil programmé (s), donné à la veille */
         int v = atoi(line + 7);
         if (v >= 60 && v <= 65535) { D.wake_times[0] = (uint16_t)v; D.n_wake_times = 1; LOG("réveil programmé : %d s", v); }
+    } else if (!strncmp(line, "led add ", 8) || !strncmp(line, "led del ", 8)) {
+        /* voyants (pilotés par le MCU) : active ou retire un événement de la table ledCs de la
+           configuration MCU (0..25 ; ex. 1 : voyant 0 seul allumé, 0 : voyant 1 seul, 7 : éteints) */
+        int v = atoi(line + 8);
+        if (v >= 0 && v <= 25) {
+            uint8_t e = (uint8_t)v;
+            int add = line[4] == 'a';
+            int ok = lpcm_send(add ? L_ADD_LED : L_DEL_LED, &e, 1, 1000, 2) == 0;
+            LOG("voyant : événement %d %s : %s", v, add ? "ajouté" : "retiré", ok ? "ok" : "échec");
+        }
     } else if (*line) {
         LOG("commande power.cmd inconnue : %s", line);
     }
@@ -1061,10 +1081,7 @@ static int __attribute__((noreturn)) run_daemon(void)
     long cloud_a = now_ms() + (reason == 16 ? 300000L : 0);
     if (D.cloud && reason == 16) LOG("coupure de courant : mode simple pendant 5 min (SSH direct)");
     if (reason == 3 && D.min_awake_s < 120) D.min_awake_s = 120;   /* réveil à distance : laisser le temps de regarder */
-    /* réveil à distance : il est passé par la connexion de maintien, que la puce garde ; elle ne la
-       signale donc pas de nouveau (P_P2P_STATUS) et standby() la croirait perdue (Wi-Fi coupé en veille).
-       Une perte pendant l'éveil est signalée par la puce et remet p2p_online à 0. */
-    if (reason == 3 && D.cloud) D.p2p_online = 1;
+    D.reason = reason;
     int cap = get_power(0);
     hook("wake", "reason=%s code=%d cap=%d", reason_name(reason), reason, cap);
     if (cap >= 0 && cap <= 3) { LOG("batterie à %d %% : veille forcée", cap); standby(); }

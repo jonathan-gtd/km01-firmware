@@ -69,6 +69,14 @@ case "$MAX" in ''|*[!0-9]*) MAX=600 ;; esac       # jamais vide ni nul : kmpower
 [ "$MAX" -lt 120 ] && MAX=120
 if [ -e $J/km_dev ]; then touch /var/run/km/hold/dev; MAX=86400; fi
 
+# Voyant : le MCU peut garder les événements d'un éveil à l'autre ; au démarrage, aucun (bleu par
+# défaut tant qu'elle est éveillée), le rouge revient avec le flux (/usr/km/flux)
+( i=0; while [ ! -p /var/run/km/power.cmd ] && [ $i -lt 100 ]; do usleep 100000; i=$((i + 1)); done
+  for e in 1 0 7; do
+    [ $e = 1 ] && [ "$(cat /var/run/km/flux 2>/dev/null)" = ON ] && continue   # flux déjà parti (PIR) : garder le rouge
+    echo "led del $e" > /var/run/km/power.cmd; usleep 300000
+  done ) &
+
 # Réveil à distance : identité kp2p de la caméra ($K/cloud.conf, hors dépôt) ; la puce tient alors
 # la connexion de maintien vers kmcloud (DNS *.dvr163.com réécrit vers le NUC pour cette caméra)
 C=""; [ -r $K/cloud.conf ] && C="-C $K/cloud.conf"
