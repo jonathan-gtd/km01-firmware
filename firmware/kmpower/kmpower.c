@@ -17,7 +17,8 @@
  *   kmpower pt <id> [hex]             message PT brut
  *   kmpower wifi <ssid> <psk>     associe la puce (elle garde l'association pendant la veille)
  *   kmpower stdb                  mise en veille immédiate
- *   kmpower run [-t s1,s2..] [-p 0|1] [-m min] [-M max] [-w wifi.conf] [-P seuil] [-C cloud.conf]   démon
+ *   kmpower run [-t s1,s2..] [-p 0|1] [-m min] [-M max] [-w wifi.conf] [-P seuil] [-C cloud.conf]
+ *               [-r s]          démon (-r : réveil de reprise quand le serveur de maintien manque, 600 s)
  *
  * Démon : au réveil, lit la cause et la batterie, configure wlan0 quand la puce donne
  * l'IP, envoie HEARTBEAT toutes les 3 s, lance /etc/km/event pour chaque événement,
@@ -529,10 +530,11 @@ static struct {
        maintien vers le serveur (kmcloud sur le réseau local) et rallume le SoC sur demande */
     int cloud, p2p_online, cfg_req, cloud_fait;
     int reason;                        /* cause du réveil (GET_WAKUP_RESON) */
+    int reprise_s;                     /* -r : réveil programmé après une veille sans serveur de maintien */
     long cloud_envoi;                  /* heure d'envoi de la séquence cloud (ms) */
     const char *cfg_v2;                /* -K : configuration MCU V2, 5 lignes JSON (PART1..5) */
     char sn[32], modele[32], version[32], hwcode[32], vendeur[16], capacites[96], region[16];
-} D = { .min_awake_s = 15, .max_awake_s = 600, .wake_times = { 14400 }, .n_wake_times = 1, .vendeur = "JUAN" };
+} D = { .min_awake_s = 15, .max_awake_s = 600, .wake_times = { 14400 }, .n_wake_times = 1, .reprise_s = 600, .vendeur = "JUAN" };
 
 static void load_wifi_conf(const char *path)
 {
@@ -909,6 +911,13 @@ static void standby(void)
            on la désappaire jusqu'au prochain réveil (Wi-Fi coupé en veille, PIR seul) */
         set_pair(0);
         LOG("serveur de maintien injoignable : puce désappairée pour cette veille");
+        /* Wi-Fi coupé en veille : sans ce réveil de reprise, le réveil à distance ne reviendrait
+           qu'au prochain PIR ou au réveil programmé (jusqu'à 4 h) après le retour du réseau */
+        if (D.reprise_s >= 60 && (D.n_wake_times == 0 || D.wake_times[0] > D.reprise_s)) {
+            D.wake_times[0] = (uint16_t)D.reprise_s;
+            D.n_wake_times = 1;
+            LOG("réveil de reprise dans %d s", D.reprise_s);
+        }
     }
 
     uint8_t wt[1 + 2 * 8];
@@ -1308,7 +1317,7 @@ int main(int argc, char **argv)
         optind = ai;
         const char *wconf = WIFI_CONF;
         const char *cconf = NULL;
-        while ((o = getopt(argc, argv, "t:p:m:M:w:P:C:K:")) != -1) {
+        while ((o = getopt(argc, argv, "t:p:m:M:w:P:C:K:r:")) != -1) {
             if (o == 't') {
                 D.n_wake_times = 0;
                 for (char *s = strtok(optarg, ","); s && D.n_wake_times < 8; s = strtok(NULL, ","))
@@ -1320,6 +1329,7 @@ int main(int argc, char **argv)
             else if (o == 'P') D.pir_sens = atoi(optarg);
             else if (o == 'C') cconf = optarg;
             else if (o == 'K') D.cfg_v2 = optarg;
+            else if (o == 'r') D.reprise_s = atoi(optarg);
             else usage();
         }
         load_wifi_conf(wconf);

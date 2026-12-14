@@ -81,4 +81,6 @@ if [ -e $J/km_dev ]; then touch /var/run/km/hold/dev; MAX=86400; fi
 # la connexion de maintien vers kmcloud (DNS *.dvr163.com réécrit vers le NUC pour cette caméra)
 C=""; [ -r $K/cloud.conf ] && C="-C $K/cloud.conf"
 [ -r $K/mcu_cfg_v2.txt ] && C="$C -K $K/mcu_cfg_v2.txt"   # configuration MCU renvoyée sur demande
-exec kmpower run -t 14400 -m 15 -M $MAX -w $K/wifi.conf -P 950 $C
+REP=$([ -r $K/km.conf ] && . $K/km.conf 2>/dev/null; echo "${REVEIL_REPRISE:-600}")
+case "$REP" in ''|*[!0-9]*) REP=600 ;; esac
+exec kmpower run -t 14400 -m 15 -M $MAX -r $REP -w $K/wifi.conf -P 950 $C
