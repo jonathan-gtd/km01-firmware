@@ -1,0 +1,41 @@
+#!/bin/sh
+# Publie (retenus) les états lus par Home Assistant : lumière, vision nocturne, infrarouge,
+# maintenance, PIR, mode économie, direct, diagnostics MCU, RSSI Wi-Fi, positions et calibrage PTZ,
+# durée d'enregistrement et son des clips.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+CONF=/usr/km/mqtt.conf; [ -r $CONF ] || exit 0; . $CONF
+: "${PORT:=1883}" "${TOPIC:=km01}"
+R=/var/run/km
+[ -e $R/net ] || exit 0
+p() { kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-etat" -t "$TOPIC/$1" -m "$2" -r; }
+L=$(cat /sys/class/gpio/gpio56/value 2>/dev/null); N=$(cut -d' ' -f1 $R/nuit 2>/dev/null)
+p lumiere "$([ "$L" = 1 ] && echo ON || echo OFF)"
+p vision_nocturne "$([ "$N" = 1 ] && echo ON || echo OFF)"
+p infrarouge/mode "$(cat /etc/jffs2/km_ir 2>/dev/null || echo auto)"
+p maint "$([ -e $R/hold/maint ] && echo ON || echo OFF)"
+p flux "$(cat $R/flux 2>/dev/null || echo OFF)"
+p eco "$([ "$(cat $R/eco 2>/dev/null)" = 1 ] && echo ON || echo OFF)"
+p pir_en "$([ "$(cat /etc/jffs2/km_pir 2>/dev/null)" = off ] && echo OFF || echo ON)"
+p pir_sens "$(cat /etc/jffs2/km_pir_sens 2>/dev/null || echo haute)"
+[ -s $R/dbg ] && p dbg "$(cat $R/dbg)"
+RSSI=$(cat $R/wifi_rssi 2>/dev/null)
+[ -n "$RSSI" ] && p wifi_rssi "$RSSI"
+# positions des moteurs en % : horizontal -100 (gauche) … 100 (droite), 3100 pas, 0 au milieu ;
+# vertical 0 (droit devant) … 100 (vers le bas), 1020 pas, 0 % = position 1020
+set -- $(cat /etc/jffs2/km_ptz 2>/dev/null || echo 1550 510)
+p ptz "$(awk -v a="$1" -v b="$2" 'BEGIN { p = (1550 - a) * 100 / 1550; t = (1020 - b) * 100 / 1020; printf "{\"pan\":%d,\"tilt\":%d}", int(p + (p >= 0 ? 0.5 : -0.5)), int(t + (t >= 0 ? 0.5 : -0.5)) }')"
+set -- $(kmmotor cal)
+p ptz_cal "{\"etat\":\"$1\",\"t\":${2:-0}}"
+p clip_duree "$(cat /etc/jffs2/km_clip 2>/dev/null || echo 60)"
+p son "$([ "$(cat /etc/jffs2/km_son 2>/dev/null)" = off ] && echo OFF || echo ON)"
+[ -r /usr/km/km.conf ] && . /usr/km/km.conf
+[ -r /etc/jffs2/km_reglages ] && . /etc/jffs2/km_reglages
+p soleil "$([ "${SOLEIL_ACTIF:-0}" = 1 ] && echo ON || echo OFF)"
+p bat_eveil "${BAT_EVEIL:-90}"
+p bat_veille "${BAT_VEILLE:-75}"
+p soleil_eveil "${SOLEIL_EVEIL:-10}"
+p soleil_veille "${SOLEIL_VEILLE:-5}"
+p continu "$([ -e $R/hold/continu ] && echo ON || echo OFF)"
+p ntp "${NTP_SERVEUR}"
+p sd "$([ "${SD_CLIPS:-0}" = 1 ] && echo ON || echo OFF)"
+[ "${SD_CLIPS:-0}" = 1 ] && /usr/km/sd monter && p sd_libre "$(/usr/km/sd etat)"   # rien si la carte manque

@@ -1,0 +1,5 @@
+# /etc/inittab du système libre KM01 (busybox init)
+::sysinit:/etc/init.d/rcS
+ttySAK0::respawn:/sbin/getty -L ttySAK0 115200 vt100
+::restart:/sbin/init
+::shutdown:/bin/umount -a -r

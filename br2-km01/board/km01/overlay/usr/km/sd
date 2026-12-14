@@ -1,0 +1,35 @@
+#!/bin/sh
+# Carte SD (copie des clips) : pilote ak_mmc d'origine, collé à la fin de /init/kmrec (partition
+# système, voir firmware/rootfs/kmrec), carte FAT montée sur /mnt/sd.
+#   sd monter     monte la carte (code 0 si elle est là), fait de la place (SD_RESERVE_MO)
+#   sd liberer    démonte (avant la veille)
+#   sd etat       « <Mo libres> » ou « absente »
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+M=/mnt/sd
+[ -r /usr/km/km.conf ] && . /usr/km/km.conf
+[ -r /etc/jffs2/km_reglages ] && . /etc/jffs2/km_reglages
+monte() { grep -q " $M " /proc/mounts; }
+case "$1" in
+  monter)
+    monte || {
+      if ! grep -q "^ak_mmc " /proc/modules; then
+        N=$(sed -n 's/.*tail -c \([0-9]*\) "\$0".*/\1/p' /init/kmrec 2>/dev/null | head -1)
+        [ -n "$N" ] || exit 1
+        tail -c "$N" /init/kmrec > /tmp/ak_mmc.ko && insmod /tmp/ak_mmc.ko; rm -f /tmp/ak_mmc.ko
+      fi
+      i=0; while [ ! -b /dev/mmcblk0 ] && [ $i -lt 20 ]; do usleep 100000; i=$((i + 1)); done
+      mkdir -p $M
+      mount -t vfat -o noatime /dev/mmcblk0p1 $M 2>/dev/null || mount -t vfat -o noatime /dev/mmcblk0 $M 2>/dev/null || exit 1
+    }
+    mkdir -p $M/km01/clips
+    # place : les clips les plus anciens partent sous la réserve
+    while [ "$(df -m $M | awk 'NR == 2 { print $4 }')" -lt "${SD_RESERVE_MO:-200}" ]; do
+      v=$(ls $M/km01/clips/*.h265 2>/dev/null | head -1)
+      [ -n "$v" ] || break
+      rm -f "$v" "${v%.h265}.wav"
+    done ;;
+  liberer)
+    monte && { sync; umount $M; } ;;
+  etat)
+    if monte; then df -m $M | awk 'NR == 2 { print $4 }'; else echo absente; fi ;;
+esac

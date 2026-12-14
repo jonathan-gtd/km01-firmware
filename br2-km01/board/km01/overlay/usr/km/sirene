@@ -1,0 +1,24 @@
+#!/bin/sh
+# Sirène sur le haut-parleur intégré (kmaudio). Bloquée en mode économie batterie.
+# Usage : sirene [secondes|bip|stop]
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+if [ "$1" = stop ]; then
+  killall kmaudio 2>/dev/null
+  rm -f $R/hold/sirene
+  exit 0
+fi
+if [ "$(cat $R/eco 2>/dev/null)" = 1 ] && [ ! -e $R/hold/maint ]; then
+  echo "km : sirène refusée (mode économie batterie)" >> /tmp/km.log
+  exit 0
+fi
+HOLD=$R/hold/sirene
+LOCK=$R/sirene.lock
+mkdir "$LOCK" 2>/dev/null || exit 0
+touch "$HOLD"
+trap 'rmdir "$LOCK" 2>/dev/null; rm -f "$HOLD"' EXIT INT TERM
+[ -e /dev/pcmC0D0p ] || insmod /usr/modules/ak_pcm.ko 2>/dev/null
+case "$1" in
+  bip) kmaudio bip ;;
+  *)   kmaudio sirene "${1:-5}" ;;
+esac

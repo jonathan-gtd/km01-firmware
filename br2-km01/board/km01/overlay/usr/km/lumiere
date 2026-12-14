@@ -1,0 +1,23 @@
+#!/bin/sh
+# Lumière blanche (GPIO 56, 1 = allumée). « lumiere on » : allumée, caméra tenue éveillée,
+# extinction automatique après LUMIERE_MAX secondes (300 par défaut). « lumiere off » : éteinte.
+# Bloquée en mode économie batterie (sauf mode maintenance actif).
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+G=/sys/class/gpio/gpio56; R=/var/run/km
+[ -d $G ] || echo 56 > /sys/class/gpio/export
+[ "$(cat $G/direction 2>/dev/null)" = out ] || echo out > $G/direction
+P=$(cat $R/lumiere.pid 2>/dev/null); [ -n "$P" ] && [ "$P" != "$PPID" ] && kill "$P" 2>/dev/null
+rm -f $R/lumiere.pid
+if [ "$1" = on ]; then
+  if [ "$(cat $R/eco 2>/dev/null)" = 1 ] && [ ! -e $R/hold/maint ]; then
+    echo "km : lumière blanche refusée (mode économie batterie)" >> /tmp/km.log
+    echo 0 > $G/value; rm -f $R/hold/lumiere
+  else
+    echo 1 > $G/value; touch $R/hold/lumiere
+    ( sleep "${LUMIERE_MAX:-300}"; /usr/km/lumiere off ) &
+    echo $! > $R/lumiere.pid
+  fi
+else
+  echo 0 > $G/value; rm -f $R/hold/lumiere
+fi
+/usr/km/etat

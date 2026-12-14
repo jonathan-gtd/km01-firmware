@@ -1,0 +1,76 @@
+#!/bin/sh
+# /init/kmrec — récupération de la KM01 par carte SD, depuis la partition système (indépendante
+# de /usr) : appelé par rcS avant l'application. Le pilote de la carte (ak_mmc.ko, d'origine) est
+# collé à la fin de ce fichier et extrait dans /tmp (build_rootfs.py). Carte FAT (partition 1 ou disque entier) avec :
+#   km01/recovery   fichier témoin (contenu indifférent)
+#   km01/app.bin    image de la partition APP (/usr), taille multiple de 64 Ko (firmware/tools/app_sd.py)
+# → réécrit /dev/mtdblock7, vérifie par relecture (sum), renomme recovery en recovery.fait,
+#   note tout dans km01/recovery.log, puis redémarre. Lumière blanche allumée pendant l'écriture,
+#   clignotante en cas d'échec. Sans carte ou sans témoin : ne fait rien.
+# Outils : busybox de la partition système seulement (/bin, /sbin). Licence : GPL-2.0-or-later.
+PATH=/bin:/sbin
+B=/bin/busybox
+M=/mnt/km01-sd
+D=$M/km01
+L=$D/recovery.log
+
+lumiere() {   # lumiere 1|0 : LED blanche (GPIO 56)
+  [ -d /sys/class/gpio/gpio56 ] || echo 56 > /sys/class/gpio/export 2>/dev/null
+  echo out > /sys/class/gpio/gpio56/direction 2>/dev/null
+  echo "$1" > /sys/class/gpio/gpio56/value 2>/dev/null
+}
+
+fin() {
+  cd /
+  umount $M 2>/dev/null
+  [ "$CHARGE" = 1 ] && rmmod ak_mmc 2>/dev/null
+  exit 0
+}
+
+CHARGE=0
+if ! grep -q "^ak_mmc " /proc/modules; then
+  $B tail -c @TAILLE_MODULE@ "$0" > /tmp/ak_mmc.ko
+  insmod /tmp/ak_mmc.ko 2>/dev/null || { rm -f /tmp/ak_mmc.ko; exit 0; }
+  rm -f /tmp/ak_mmc.ko
+  CHARGE=1
+fi
+i=0
+while [ ! -b /dev/mmcblk0 ] && [ $i -lt 15 ]; do usleep 100000; i=$((i + 1)); done
+[ -b /dev/mmcblk0 ] || fin
+mkdir -p $M
+mount -t vfat /dev/mmcblk0p1 $M 2>/dev/null || mount -t vfat /dev/mmcblk0 $M 2>/dev/null || fin
+[ -f $D/recovery ] && [ -f $D/app.bin ] || fin
+
+echo "récupération par carte SD : $(date)" >> $L
+T=$($B stat -c %s $D/app.bin)
+if [ "$T" -le 0 ] || [ "$T" -gt 10092544 ] || [ $((T % 65536)) -ne 0 ]; then
+  echo "app.bin refusé : $T octets (1 à 10092544, multiple de 65536)" >> $L
+  mv $D/recovery $D/recovery.refuse
+  fin
+fi
+N=$((T / 65536))
+A=$($B sum < $D/app.bin)
+lumiere 1
+ok=0
+for essai in 1 2 3; do
+  dd if=$D/app.bin of=/dev/mtdblock7 bs=65536 count=$N conv=notrunc 2>> $L
+  sync
+  echo 3 > /proc/sys/vm/drop_caches
+  R=$(dd if=/dev/mtdblock7 bs=65536 count=$N 2>/dev/null | $B sum)
+  echo "essai $essai : attendu $A, relu $R" >> $L
+  [ "$R" = "$A" ] && { ok=1; break; }
+done
+if [ $ok = 1 ]; then
+  mv $D/recovery $D/recovery.fait
+  echo "partition APP réécrite ($T octets) ; redémarrage" >> $L
+  sync
+  lumiere 0
+  cd /; umount $M
+  reboot -f
+fi
+echo "ÉCHEC : partition APP non conforme après 3 essais" >> $L
+sync
+for i in 1 2 3 4 5 6 7 8 9 10; do lumiere 0; usleep 300000; lumiere 1; usleep 300000; done
+lumiere 0
+fin
+exit 0

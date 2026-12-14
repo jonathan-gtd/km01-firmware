@@ -1,0 +1,16 @@
+#!/bin/sh
+# Flux vidéo et son vers go2rtc (RTSP_URL de km.conf) : « live [secondes] [pre] » le démarre ou le
+# prolonge (FLUX_REVEIL par défaut, 0 : sans fin ; pre : avec pré-enregistrement, pour une
+# détection), « live off » l'arrête. Refusé en mode économie.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+[ -r /usr/km/km.conf ] && . /usr/km/km.conf
+: "${FLUX_REVEIL:=120}"
+[ -p $R/video ] && [ -n "$RTSP_URL" ] || exit 0
+if [ "$1" = off ]; then
+  echo "rtsp stop" > $R/video
+elif [ "$(cat $R/eco 2>/dev/null)" = 1 ] && [ ! -e $R/hold/maint ]; then
+  echo "km : flux refusé (mode économie batterie)" >> /tmp/km.log
+else
+  echo "rtsp $RTSP_URL ${1:-$FLUX_REVEIL} $2" > $R/video
+fi

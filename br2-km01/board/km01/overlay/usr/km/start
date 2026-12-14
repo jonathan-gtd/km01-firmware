@@ -1,0 +1,54 @@
+#!/bin/sh
+# Démarrage du firmware libre KM01 (Buildroot).
+K=/usr/km
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin   # busybox libre (/usr) avant celui d’origine
+J=/etc/jffs2
+echo "km : démarrage $(cat /proc/uptime)"
+
+grep -q " $J " /proc/mounts || mount -t jffs2 /dev/mtdblock8 $J || echo "km : $J non monté"
+mkdir -p /var/run/km/hold /var/root/.ssh
+
+# Vision nocturne d'abord : l'infrarouge (allumé par le noyau au démarrage) est réglé avant la
+# première image ; revérifié toutes les 5 min tant que la caméra reste éveillée.
+$K/jour-nuit
+( while sleep 300; do $K/jour-nuit; $K/soleil; $K/etat; done ) &
+
+# Vidéo : garde les encodeurs du noyau ouverts, mémoire tampon, photos et clips à la demande
+# (mode développement : /etc/jffs2/essai/kmvideo, s'il existe, essayé à la place de celui de /usr)
+KV=kmvideo; [ -e $J/km_dev ] && [ -x $J/essai/kmvideo ] && KV=$J/essai/kmvideo
+$KV daemon &
+
+# Moteurs : paramètres du pilote (position mémorisée dans /etc/jffs2/km_ptz), hors tension
+kmmotor init
+
+# Commandes de Home Assistant (lumière blanche, mode infrarouge, moteurs), par MQTT
+$K/commandes >/dev/null 2>&1 &
+
+# SSH : root avec une clé, répertoire personnel en mémoire (la racine est en lecture seule)
+# mot de passe root (empreinte crypt dans $K/console.hash, hors dépôt) valable seulement sur la console
+# série : dropbear -s refuse les mots de passe. Sans ce fichier, le compte root est verrouillé (*).
+H=$(cat $K/console.hash 2>/dev/null); H=${H:-*}
+sed "s|^root:[^:]*:0:0:root:/:|root:$H:0:0:root:/var/root:|" /etc/passwd > /var/run/km/passwd
+mount -o bind /var/run/km/passwd /etc/passwd
+cp $K/authorized_keys /var/root/.ssh/authorized_keys
+chmod 700 /var/root /var/root/.ssh; chmod 600 /var/root/.ssh/authorized_keys
+HK=$J/dropbear_ed25519
+[ -s $HK ] || dropbearkey -t ed25519 -f $HK >/dev/null 2>&1 || HK=/var/run/km/hk
+[ -s $HK ] || dropbearkey -t ed25519 -f $HK >/dev/null 2>&1
+dropbear -r $HK -s -g -p 22
+
+# Maintenance : en mode réveil à distance, la puce ne laisse rien entrer ; la caméra ouvre elle-même
+# un tunnel SSH inversé (TUNNEL de km.conf) qui rend son SSH sur le localhost du serveur.
+$K/tunnel >/dev/null 2>&1 &
+
+# Mode développement ($J/km_dev) : reste éveillée ; sinon elle se rendort dès que tout est publié
+MAX=$([ -r $K/km.conf ] && . $K/km.conf 2>/dev/null; echo "${MAX_EVEIL:-600}")
+case "$MAX" in ''|*[!0-9]*) MAX=600 ;; esac       # jamais vide ni nul : kmpower dormirait aussitôt
+[ "$MAX" -lt 120 ] && MAX=120
+if [ -e $J/km_dev ]; then touch /var/run/km/hold/dev; MAX=86400; fi
+
+# Réveil à distance : identité kp2p de la caméra ($K/cloud.conf, hors dépôt) ; la puce tient alors
+# la connexion de maintien vers kmcloud (DNS *.dvr163.com réécrit vers le NUC pour cette caméra)
+C=""; [ -r $K/cloud.conf ] && C="-C $K/cloud.conf"
+[ -r $K/mcu_cfg_v2.txt ] && C="$C -K $K/mcu_cfg_v2.txt"   # configuration MCU renvoyée sur demande
+exec kmpower run -t 14400 -m 15 -M $MAX -w $K/wifi.conf -P 950 $C

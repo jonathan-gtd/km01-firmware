@@ -1,0 +1,44 @@
+# Liste blanche : n'entre dans le dépôt que ce qui est à nous et partageable.
+# Restent dehors : copies de flash et images (contenu Anyka, réglages Wi-Fi), décompilations,
+# captures, secrets (firmware/secrets), chaînes de compilation et SDK tiers.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/br2-km01/
+!/docs/
+!/firmware/
+/firmware/*
+!/firmware/README.md
+!/firmware/kmpower/
+/firmware/kmpower/*
+!/firmware/kmpower/kmpower.c
+!/firmware/kmpower/build.sh
+!/firmware/kmvideo/
+/firmware/kmvideo/*
+!/firmware/kmvideo/kmvideo.c
+!/firmware/kmpub/
+/firmware/kmpub/*
+!/firmware/kmpub/kmpub.c
+!/firmware/tools/
+!/firmware/rootfs/
+/firmware/rootfs/*
+!/firmware/rootfs/rcS
+!/firmware/rootfs/kmrec
+!/firmware/exemples/
+__pycache__/
+!/firmware/kmcloud/
+/firmware/kmcloud/*
+!/firmware/kmcloud/kmcloud.py
+!/firmware/kmtrace/
+/firmware/kmtrace/*
+!/firmware/kmtrace/kmtrace.c
+!/firmware/kmtunnel/
+/firmware/kmtunnel/*
+!/firmware/kmtunnel/kmtunnel.c
+!/firmware/kmmotor/
+/firmware/kmmotor/*
+!/firmware/kmmotor/kmmotor.c
+!/firmware/kmaudio/
+/firmware/kmaudio/*
+!/firmware/kmaudio/kmaudio.c

@@ -1,0 +1,70 @@
+#!/bin/sh
+# Moteurs (kmmotor) : ptz <sujet> <valeur>, appelé par « commandes ».
+# Sérialise les mouvements par verrou atomique (évite deux kmmotor simultanés), garde la caméra
+# éveillée tant qu'au moins un mouvement est en attente, puis publie les positions (en %) et
+# une photo (sauf si un autre mouvement est déjà dans la file).
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+HOLD=$R/hold/ptz.$$
+LOCK=$R/ptz.lock
+
+# Mode économie batterie : pas de mouvement moteur (sauf si mode maintenance actif)
+if [ "$(cat $R/eco 2>/dev/null)" = 1 ] && [ ! -e $R/hold/maint ]; then
+  echo "km : ptz ignoré (mode économie batterie)" >> /tmp/km.log
+  exit 0
+fi
+
+touch "$HOLD"
+GOT=0
+cleanup() {
+  [ "$GOT" = 1 ] && rmdir "$LOCK" 2>/dev/null
+  rm -f "$HOLD"
+}
+trap cleanup EXIT INT TERM
+
+# Attente du verrou (au plus 90 s, pour ne jamais bloquer indéfiniment)
+w=0
+while ! mkdir "$LOCK" 2>/dev/null; do
+  sleep 1
+  w=$((w + 1))
+  [ $w -ge 90 ] && exit 1
+done
+GOT=1
+
+PAN=152; TILT=80                     # pas d'un appui sur un bouton (5 % et 8 % de la course)
+PRESET="—"                           # position prédéfinie atteinte (« — » : position quelconque)
+case "$1:$2" in
+  */ptz:gauche) kmmotor pas 0 $PAN ;;
+  */ptz:droite) kmmotor pas 0 -$PAN ;;
+  */ptz:haut) kmmotor pas 1 $TILT ;;
+  */ptz:bas) kmmotor pas 1 -$TILT ;;
+  */ptz:centre) kmmotor centre ;;
+  */ptz:calibrer)                        # butées (droite, haut), puis 0 % et 50 % ; « en cours » dans HA
+    kmmotor calibrer & sleep 1; /usr/km/etat; wait ;;
+  */ptz:recaler)                         # calibrage puis retour à la position voulue (event, au démarrage)
+    set -- "$1" "$2" $(cat /etc/jffs2/km_ptz 2>/dev/null)
+    kmmotor calibrer & sleep 1; /usr/km/etat; wait
+    [ -n "$4" ] && { kmmotor aller 0 "$3"; kmmotor aller 1 "$4"; }
+    PRESET="" ;;                       # préréglage affiché inchangé
+  */preset:—) exit 0 ;;
+  */preset:*)
+    set -- "$1" "$2" $(/usr/km/presets pos "$2")
+    [ -n "$4" ] || exit 0
+    kmmotor aller 0 "$3"; kmmotor aller 1 "$4"; PRESET=$2 ;;
+  */pan:*) kmmotor aller 0 "$(awk -v p="$2" 'BEGIN { printf "%.0f", 1550 - p * 1550 / 100 }')" ;;     # -100…100 %
+  */tilt:*) kmmotor aller 1 "$(awk -v p="$2" 'BEGIN { printf "%.0f", 1020 - p * 1020 / 100 }')" ;;    # 0…100 % vers le bas
+esac
+. /usr/km/mqtt.conf; : "${PORT:=1883}" "${TOPIC:=km01}"
+[ -n "$PRESET" ] && kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-ptzp" -q 1 -t "$TOPIC/preset" -m "$PRESET" -r
+/usr/km/etat
+
+# Si un autre mouvement PTZ attend déjà, on lui laisse prendre la photo finale
+autre=0
+for f in $R/hold/ptz.*; do
+  [ "$f" = "$HOLD" ] || [ ! -e "$f" ] || autre=1
+done
+if [ "$autre" = 0 ] && [ -p $R/video ]; then
+  rm -f /tmp/ptz.jpg; echo "snap /tmp/ptz.jpg" > $R/video
+  i=0; while [ ! -e /tmp/ptz.jpg ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+  [ -e /tmp/ptz.jpg ] && kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-ptz" -q 1 -t "$TOPIC/photo" -f /tmp/ptz.jpg -r
+fi

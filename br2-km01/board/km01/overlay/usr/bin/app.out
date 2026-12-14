@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lancé par rcS à la place de l'appli d'origine. Pas de tee :
+# journal dans un fichier, recopié sur la console série.
+rm -f /tmp/km.log
+/usr/km/start >/tmp/km.log 2>&1 &
+exec tail -f /tmp/km.log >/dev/console 2>&1

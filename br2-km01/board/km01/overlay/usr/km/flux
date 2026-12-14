@@ -1,0 +1,14 @@
+#!/bin/sh
+# Lancé par kmvideo au début (« on ») et à la fin (« off ») du flux RTSP, et par event avant la veille :
+# allume ou éteint la caméra dans Frigate (MQTT <FRIGATE_PREFIXE>/<FRIGATE_CAMERA>/enabled/set) et
+# publie l'état du flux pour Home Assistant (<TOPIC>/flux).
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+. /usr/km/mqtt.conf 2>/dev/null; [ -r /usr/km/km.conf ] && . /usr/km/km.conf
+: "${PORT:=1883}" "${TOPIC:=km01}" "${FRIGATE_CAMERA:=$TOPIC}"
+E=OFF; [ "$1" = on ] && E=ON
+echo "$E" > $R/flux
+[ -e $R/net ] || exit 0
+p() { kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-flux" -q 1 -t "$1" -m "$2" -r; }
+[ -n "$FRIGATE_PREFIXE" ] && p "$FRIGATE_PREFIXE/$FRIGATE_CAMERA/enabled/set" "$E"
+p "$TOPIC/flux" "$E"

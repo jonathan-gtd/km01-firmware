@@ -1,0 +1,168 @@
+#!/bin/sh
+# Appelé par kmpower pour chaque événement : event <nom> "<clé=valeur ...>"
+# Publie sur MQTT <TOPIC>/<nom> (JSON). Sur mouvement : photo JPEG sur <TOPIC>/photo + flux vers go2rtc.
+# La caméra reste éveillée tant que ce script tourne.
+EV="$1"; ARGS="$2"
+R=/var/run/km
+
+# Avant la veille : garde la fin du journal dans la partition de configuration
+if [ "$EV" = sleep ] || [ "$EV" = poweroff ]; then
+  [ "$(cat $R/flux 2>/dev/null)" = ON ] && /usr/km/flux off
+  /usr/km/sd liberer
+  tail -c 16384 /tmp/km.log > /etc/jffs2/km.log.new 2>/dev/null && mv /etc/jffs2/km.log.new /etc/jffs2/km.log
+  sync
+fi
+
+# Mouvement : photo tout de suite (le réseau n'est peut-être pas encore là), au plus une par 10 s
+PHOTO=""; WANT_CLIP=0
+case "$EV $ARGS" in
+  "pir "*|"wake reason=Pir "*)
+    now=$(cut -d. -f1 /proc/uptime); last=$(cat $R/snap.last 2>/dev/null || echo -100)
+    if [ $((now - last)) -ge 10 ] && [ -p $R/video ]; then
+      echo "$now" > $R/snap.last
+      rm -f /tmp/snap.jpg
+      [ "$(cut -d' ' -f1 $R/nuit 2>/dev/null)" = 1 ] && sleep 1    # exposition sous infrarouge
+      echo "snap /tmp/snap.jpg" > $R/video
+      i=0; while [ ! -e /tmp/snap.jpg ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
+      [ -e /tmp/snap.jpg ] && PHOTO=/tmp/snap.jpg
+    fi
+    # clip : chaque détection en lance un ou prolonge celui en cours (kmvideo)
+    [ -p $R/video ] && [ "$(cat $R/eco 2>/dev/null)" != 1 ] && WANT_CLIP=1 ;;
+esac
+
+CONF=/usr/km/mqtt.conf            # HOST, PORT, USER, PASS, TOPIC
+[ -r "$CONF" ] || exit 0
+. "$CONF"
+[ -r /usr/km/km.conf ] && . /usr/km/km.conf
+[ -r /etc/jffs2/km_reglages ] && . /etc/jffs2/km_reglages
+: "${PORT:=1883}" "${TOPIC:=km01}"
+CLIP_SEC=$(cat /etc/jffs2/km_clip 2>/dev/null || echo 60)   # enregistrement après la dernière détection
+
+# Réveil depuis Home Assistant (bouton Réveiller) : flux pour regarder en direct (FLUX_REVEIL s)
+case "$EV $ARGS" in "wake reason=Rmt "*) /usr/km/live >/dev/null 2>&1 & ;; esac
+
+# Position des moteurs plus sûre (batterie rebranchée, mouvement coupé, jamais calibrée) : calibrage
+# puis retour à la position voulue, en arrière-plan (ptz garde la caméra éveillée pendant ce temps)
+if [ "$EV" = wake ]; then
+  RECAL=0
+  case "$ARGS" in "reason=PowerUp "*) RECAL=1 ;; esac
+  case "$(kmmotor cal)" in a_refaire|jamais) RECAL=1 ;; esac
+  [ $RECAL = 1 ] && /usr/km/ptz "$TOPIC/ptz" recaler >/dev/null 2>&1 &
+fi
+
+case "$EV" in
+  sleep|poweroff) WAIT=0 ;;        # on n'attend plus le réseau avant de dormir
+  *) WAIT=20 ;;
+esac
+i=0
+while [ ! -e $R/net ] && [ $i -lt $WAIT ]; do sleep 1; i=$((i+1)); done
+[ -e $R/net ] || exit 0
+
+pub() {   # pub <sujet> <message|-f fichier> [-r]
+  t=$1; shift
+  if [ "$1" = -f ]; then kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-$EV" -q 1 -t "$t" -f "$2" $3
+  else kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-$EV" -q 1 -t "$t" -m "$1" $2; fi
+}
+
+if [ "$EV" = net ]; then
+  if [ ! -e $R/ntp ]; then
+    GW=$(cut -d' ' -f2 $R/net)
+    ntpd -n -q -p "${NTP_SERVEUR:-$GW}" >/dev/null 2>&1 && touch $R/ntp
+  fi
+  # Découverte Home Assistant (une fois par version : marque dans la partition de configuration)
+  if [ ! -e /etc/jffs2/km_ha11 ]; then
+    D='"device":{"identifiers":["'$TOPIC'"],"name":"Caméra '$TOPIC'","manufacturer":"Anyka","model":"KM01, firmware maison"}'
+    H=homeassistant
+    pub $H/camera/$TOPIC/config '{"name":"Photo","unique_id":"'$TOPIC'_photo","topic":"'$TOPIC'/photo",'"$D"'}' -r &&
+    pub $H/button/${TOPIC}_photo_btn/config '{"name":"Prendre une photo","unique_id":"'$TOPIC'_snap","command_topic":"'$TOPIC'/snap/set","payload_press":"snap","retain":true,"icon":"mdi:camera",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_live/config '' -r &&
+    pub $H/binary_sensor/${TOPIC}_flux/config '{"name":"Flux vidéo","unique_id":"'$TOPIC'_flux","state_topic":"'$TOPIC'/flux","icon":"mdi:video-wireless",'"$D"'}' -r &&
+    pub $H/button/${TOPIC}_sirene/config '{"name":"Sirène","unique_id":"'$TOPIC'_sirene","command_topic":"'$TOPIC'/sirene/set","payload_press":"5","retain":true,"icon":"mdi:bullhorn",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_maint/config '{"name":"Mode maintenance","unique_id":"'$TOPIC'_maint","command_topic":"'$TOPIC'/maint/set","state_topic":"'$TOPIC'/maint","retain":true,"entity_category":"config","icon":"mdi:wrench-clock",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_pir_en/config '{"name":"Détection PIR","unique_id":"'$TOPIC'_pir_en","command_topic":"'$TOPIC'/pir_en/set","state_topic":"'$TOPIC'/pir_en","retain":true,"entity_category":"config","icon":"mdi:motion-sensor",'"$D"'}' -r &&
+    pub $H/select/${TOPIC}_pir_sens/config '{"name":"Sensibilité PIR","unique_id":"'$TOPIC'_pir_sens","command_topic":"'$TOPIC'/pir_sens/set","state_topic":"'$TOPIC'/pir_sens","options":["tres_basse","basse","moyenne","haute","tres_haute"],"retain":true,"entity_category":"config","icon":"mdi:tune-vertical",'"$D"'}' -r &&
+    pub $H/binary_sensor/${TOPIC}_eco/config '{"name":"Mode économie","unique_id":"'$TOPIC'_eco","state_topic":"'$TOPIC'/eco","entity_category":"diagnostic","icon":"mdi:battery-alert-variant-outline",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_pir_cnt/config '{"name":"Réveils PIR","unique_id":"'$TOPIC'_pir_cnt","state_topic":"'$TOPIC'/dbg","value_template":"{{ value_json.pir_cnt }}","entity_category":"diagnostic","state_class":"total_increasing","icon":"mdi:counter",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_pir_false/config '{"name":"Faux réveils PIR","unique_id":"'$TOPIC'_pir_false","state_topic":"'$TOPIC'/dbg","value_template":"{{ value_json.pir_false }}","entity_category":"diagnostic","state_class":"total_increasing","icon":"mdi:alert-circle-outline",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_mcu_rst/config '{"name":"Redémarrages MCU","unique_id":"'$TOPIC'_mcu_rst","state_topic":"'$TOPIC'/dbg","value_template":"{{ value_json.mcu_rst }}","entity_category":"diagnostic","state_class":"total_increasing","icon":"mdi:restart",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_wifi_rssi/config '{"name":"Signal Wi-Fi","unique_id":"'$TOPIC'_wifi_rssi","state_topic":"'$TOPIC'/wifi_rssi","unit_of_measurement":"dBm","device_class":"signal_strength","entity_category":"diagnostic","state_class":"measurement",'"$D"'}' -r &&
+    pub $H/binary_sensor/${TOPIC}_mouvement/config '{"name":"Mouvement","unique_id":"'$TOPIC'_pir","state_topic":"'$TOPIC'/pir","value_template":"ON","off_delay":30,"device_class":"motion",'"$D"'}' -r &&
+    # Batterie : pourcentage calculé par la caméra (courbe COURBE de km.conf) ; celui de la puce
+    # plafonne à 100 % dès ~4,0 V. Tension au millivolt.
+    pub $H/sensor/${TOPIC}_batterie/config '{"name":"Batterie","unique_id":"'$TOPIC'_cap","state_topic":"'$TOPIC'/power","value_template":"{{ value_json.pct }}","unit_of_measurement":"%","device_class":"battery","state_class":"measurement","suggested_display_precision":1,'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_batterie_puce/config '{"name":"Batterie (puce)","unique_id":"'$TOPIC'_cap_puce","state_topic":"'$TOPIC'/power","value_template":"{{ value_json.cap }}","unit_of_measurement":"%","entity_category":"diagnostic","state_class":"measurement",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_tension/config '{"name":"Tension batterie","unique_id":"'$TOPIC'_volt","state_topic":"'$TOPIC'/power","value_template":"{{ value_json.volt / 1000 }}","unit_of_measurement":"V","device_class":"voltage","state_class":"measurement","suggested_display_precision":3,'"$D"'}' -r &&
+    pub $H/binary_sensor/${TOPIC}_charge/config '{"name":"Alimentation USB","unique_id":"'$TOPIC'_usb","state_topic":"'$TOPIC'/power","value_template":"{{ \"ON\" if value_json.usb == 1 else \"OFF\" }}","device_class":"plug",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_reveil/config '{"name":"Cause du réveil","unique_id":"'$TOPIC'_reveil","state_topic":"'$TOPIC'/wake","value_template":"{{ value_json.reason }}","icon":"mdi:alarm",'"$D"'}' -r &&
+    pub $H/light/${TOPIC}_lumiere/config '{"name":"Lumière blanche","unique_id":"'$TOPIC'_lumiere","command_topic":"'$TOPIC'/lumiere/set","state_topic":"'$TOPIC'/lumiere","retain":true,"icon":"mdi:light-flood-down",'"$D"'}' -r &&
+    pub $H/select/${TOPIC}_infrarouge/config '{"name":"Infrarouge","unique_id":"'$TOPIC'_ir_mode","command_topic":"'$TOPIC'/infrarouge/set","state_topic":"'$TOPIC'/infrarouge/mode","options":["auto","marche","arret"],"retain":true,"icon":"mdi:weather-night",'"$D"'}' -r &&
+    pub $H/binary_sensor/${TOPIC}_vision_nocturne/config '{"name":"Vision nocturne","unique_id":"'$TOPIC'_vision_nocturne","state_topic":"'$TOPIC'/vision_nocturne","icon":"mdi:eye-circle-outline",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_charge_etat/config '{"name":"Charge","unique_id":"'$TOPIC'_charge_etat","state_topic":"'$TOPIC'/power","value_template":"{{ {0: \"non\", 1: \"en charge\", 4: \"chargée\", 5: \"chargée\"}.get(value_json.chasta, value_json.chasta | string) }}","icon":"mdi:battery-charging",'"$D"'}' -r &&
+    for b in gauche:Gauche:mdi:arrow-left droite:Droite:mdi:arrow-right haut:Haut:mdi:arrow-up bas:Bas:mdi:arrow-down centre:Centrer:mdi:image-filter-center-focus calibrer:Calibrer:mdi:target; do
+      v=${b%%:*}; r=${b#*:}; n=${r%%:*}; i=${r#*:}
+      pub $H/button/${TOPIC}_ptz_$v/config '{"name":"'"$n"'","unique_id":"'$TOPIC'_ptz_'"$v"'","command_topic":"'$TOPIC'/ptz/set","payload_press":"'"$v"'","retain":true,"icon":"'"$i"'",'"$D"'}' -r || break
+    done &&
+    pub $H/number/${TOPIC}_pan/config '{"name":"Horizontal","unique_id":"'$TOPIC'_pan","command_topic":"'$TOPIC'/pan/set","state_topic":"'$TOPIC'/ptz","value_template":"{{ value_json.pan }}","min":-100,"max":100,"step":1,"unit_of_measurement":"%","mode":"slider","retain":true,"icon":"mdi:pan-horizontal",'"$D"'}' -r &&
+    pub $H/number/${TOPIC}_tilt/config '{"name":"Vertical","unique_id":"'$TOPIC'_tilt","command_topic":"'$TOPIC'/tilt/set","state_topic":"'$TOPIC'/ptz","value_template":"{{ value_json.tilt }}","min":0,"max":100,"step":1,"unit_of_measurement":"%","mode":"slider","retain":true,"icon":"mdi:pan-vertical",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_ptz_cal/config '{"name":"Calibrage PTZ","unique_id":"'$TOPIC'_ptz_cal","state_topic":"'$TOPIC'/ptz_cal","value_template":"{% set e = value_json.etat %}{% if e == \"ok\" %}fait le {{ value_json.t | timestamp_custom(\"%d/%m à %H:%M\") }}{% elif e == \"en_cours\" %}en cours{% elif e == \"a_refaire\" %}à refaire{% else %}jamais fait{% endif %}","icon":"mdi:target",'"$D"'}' -r &&
+    pub $H/text/${TOPIC}_preset_nom/config '{"name":"Mémoriser la position sous","unique_id":"'$TOPIC'_preset_nom","command_topic":"'$TOPIC'/preset_nom/set","state_topic":"'$TOPIC'/preset_nom","max":32,"retain":true,"icon":"mdi:map-marker-plus",'"$D"'}' -r &&
+    pub $H/number/${TOPIC}_clip_duree/config '{"name":"Enregistrement après détection","unique_id":"'$TOPIC'_clip_duree","command_topic":"'$TOPIC'/clip_duree/set","state_topic":"'$TOPIC'/clip_duree","min":10,"max":300,"step":10,"unit_of_measurement":"s","mode":"box","retain":true,"entity_category":"config","icon":"mdi:record-rec",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_son/config '{"name":"Son des clips","unique_id":"'$TOPIC'_son","command_topic":"'$TOPIC'/son/set","state_topic":"'$TOPIC'/son","retain":true,"entity_category":"config","icon":"mdi:microphone",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_soleil/config '{"name":"Éveil continu au soleil","unique_id":"'$TOPIC'_soleil","command_topic":"'$TOPIC'/soleil/set","state_topic":"'$TOPIC'/soleil","retain":true,"entity_category":"config","icon":"mdi:solar-power-variant",'"$D"'}' -r &&
+    for n in bat_eveil:Batterie_pour_s’éveiller:%:50:100:mdi:battery-arrow-up bat_veille:Batterie_pour_se_rendormir:%:20:100:mdi:battery-arrow-down soleil_eveil:Soleil_pour_s’éveiller:°:-10:60:mdi:weather-sunset-up soleil_veille:Soleil_pour_se_rendormir:°:-10:60:mdi:weather-sunset-down; do
+      IFS=: read -r k nom u mn mx ic <<FIN
+$n
+FIN
+      pub $H/number/${TOPIC}_$k/config '{"name":"'"$(echo "$nom" | tr _ ' ')"'","unique_id":"'$TOPIC'_'"$k"'","command_topic":"'$TOPIC'/'"$k"'/set","state_topic":"'$TOPIC'/'"$k"'","min":'"$mn"',"max":'"$mx"',"step":1,"unit_of_measurement":"'"$u"'","mode":"box","retain":true,"entity_category":"config","icon":"'"$ic"'",'"$D"'}' -r || break
+    done &&
+    pub $H/binary_sensor/${TOPIC}_continu/config '{"name":"Éveil continu actif","unique_id":"'$TOPIC'_continu","state_topic":"'$TOPIC'/continu","icon":"mdi:white-balance-sunny",'"$D"'}' -r &&
+    pub $H/text/${TOPIC}_ntp/config '{"name":"Serveur NTP","unique_id":"'$TOPIC'_ntp","command_topic":"'$TOPIC'/ntp/set","state_topic":"'$TOPIC'/ntp","max":64,"retain":true,"entity_category":"config","icon":"mdi:clock-check-outline",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_sd/config '{"name":"Copie des clips sur carte SD","unique_id":"'$TOPIC'_sd","command_topic":"'$TOPIC'/sd/set","state_topic":"'$TOPIC'/sd","retain":true,"entity_category":"config","icon":"mdi:sd",'"$D"'}' -r &&
+    pub $H/sensor/${TOPIC}_sd_libre/config '{"name":"Carte SD","unique_id":"'$TOPIC'_sd_libre","state_topic":"'$TOPIC'/sd_libre","unit_of_measurement":"Mo","entity_category":"diagnostic","icon":"mdi:micro-sd",'"$D"'}' -r &&
+    /usr/km/presets ha &&
+    touch /etc/jffs2/km_ha11 && rm -f /etc/jffs2/km_ha[1-9] /etc/jffs2/km_ha10
+  fi
+  /usr/km/etat
+  # Micro : pilote ak_pcm chargé seulement une fois le réseau établi (jamais pendant l'initialisation
+  # de la puce Wi-Fi, au démarrage), puis son des clips sauf s'il est coupé depuis HA ($J/km_son)
+  if [ ! -e $R/micro ]; then
+    touch $R/micro
+    (
+      [ -e /dev/pcmC0D0c ] || insmod /usr/modules/ak_pcm.ko 2>/dev/null
+      [ "$(cat /etc/jffs2/km_son 2>/dev/null)" = off ] || [ ! -p $R/video ] ||
+        echo "audio on $(cat /etc/jffs2/km_son_gain 2>/dev/null || echo 5)" > $R/video
+    ) &
+  fi
+fi
+
+# Batterie : pourcentage depuis la tension (courbe COURBE de km.conf), gardé pour l'éveil au soleil
+if [ "$EV" = power ]; then
+  for kv in $ARGS; do case "$kv" in volt=*) V=${kv#volt=} ;; usb=*) U=${kv#usb=} ;; chasta=*) C=${kv#chasta=} ;; esac; done
+  PCT=$(awk -v v="${V:-0}" -v c="${COURBE:-3300:0 4150:100}" 'BEGIN { n = split(c, a, " ")
+    for (i = 1; i <= n; i++) { split(a[i], b, ":"); x[i] = b[1]; y[i] = b[2] }
+    if (v <= x[1]) { print y[1]; exit } if (v >= x[n]) { print y[n]; exit }
+    for (i = 2; i <= n; i++) if (v < x[i]) { printf "%.1f", y[i-1] + (v - x[i-1]) * (y[i] - y[i-1]) / (x[i] - x[i-1]); exit } }')
+  echo "$PCT ${U:-0} ${C:-0}" > $R/batterie
+  ARGS="$ARGS pct=$PCT"
+  /usr/km/soleil >/dev/null 2>&1 &
+fi
+JSON="{\"t\":$(date +%s)"
+for kv in $ARGS; do
+  k=${kv%%=*}; v=${kv#*=}
+  case "$v" in ''|*[!0-9.-]*) v="\"$v\"" ;; esac
+  JSON="$JSON,\"$k\":$v"
+done
+JSON="$JSON}"
+case "$EV" in power|wake) R_=-r ;; *) R_= ;; esac   # retenus : la page web et HA les voient après coup
+pub "$TOPIC/$EV" "$JSON" $R_
+[ -n "$PHOTO" ] && pub "$TOPIC/photo" -f "$PHOTO" -r
+# au réveil, le micro démarre avec le réseau : on l'attend (3 s au plus) pour que le clip ait le son
+if [ "$WANT_CLIP" = 1 ] && [ "$(cat /etc/jffs2/km_son 2>/dev/null)" != off ]; then
+  i=0; while ! pidof kmaudio >/dev/null && [ $i -lt 6 ]; do usleep 500000; i=$((i + 1)); done
+  usleep 300000
+fi
+if [ "$WANT_CLIP" = 1 ] && [ "${SD_CLIPS:-0}" = 1 ] && /usr/km/sd monter; then   # copie sur la carte SD
+  echo "clip $CLIP_SEC /mnt/sd/km01/clips/$(date +%Y%m%d-%H%M%S)" > $R/video
+fi
+[ "$WANT_CLIP" = 1 ] && /usr/km/live "$CLIP_SEC" pre   # flux vers go2rtc / Frigate, prolongé à chaque détection
+exit 0

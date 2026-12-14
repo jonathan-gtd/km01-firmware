@@ -1,0 +1,51 @@
+#!/bin/sh
+# Éveil continu au soleil, décidé par la caméra (relevé de batterie, toutes les 5 min, réveil) :
+# entrée quand l'option est active, la batterie ≥ BAT_EVEIL %, qu'elle charge (USB ou en charge /
+# chargée) et que le soleil est à ≥ SOLEIL_EVEIL degrés ; sortie sous BAT_VEILLE % ou SOLEIL_VEILLE
+# degrés, en mode économie, ou si l'option est coupée. Pendant l'éveil continu : flux sans fin vers
+# go2rtc, pas de durée d'éveil maximale. Règle aussi le prochain réveil programmé (REVEIL_JOUR de
+# jour si l'option est active, REVEIL_NUIT sinon).
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+[ -r /usr/km/km.conf ] && . /usr/km/km.conf
+[ -r /etc/jffs2/km_reglages ] && . /etc/jffs2/km_reglages
+: "${SOLEIL_ACTIF:=0}" "${BAT_EVEIL:=90}" "${BAT_VEILLE:=75}" "${SOLEIL_EVEIL:=10}" "${SOLEIL_VEILLE:=5}"
+: "${REVEIL_JOUR:=1800}" "${REVEIL_NUIT:=14400}" "${MAX_EVEIL:=600}"
+mkdir -p $R/soleil.lock 2>/dev/null || exit 0
+trap 'rmdir $R/soleil.lock' EXIT
+
+ELEV=""
+T=$(date +%s); [ "$T" -lt 1735689600 ] && T=$(kmpower rtc 2>/dev/null | cut -d' ' -f1)
+if [ -r /usr/km/lieu.conf ] && [ -n "$T" ]; then . /usr/km/lieu.conf; ELEV=$(kmpower soleil "$LAT" "$LON" "$T"); fi
+set -- $(cat $R/batterie 2>/dev/null)          # pct usb chasta
+PCT=$1; USB=$2; CHASTA=$3
+ACTIF=0; [ -e $R/hold/continu ] && ACTIF=1
+NOUVEAU=0
+if [ "$SOLEIL_ACTIF" = 1 ] && [ "$(cat $R/eco 2>/dev/null)" != 1 ] && [ -n "$PCT" ] && [ -n "$ELEV" ]; then
+  NOUVEAU=$(awk -v a="$ACTIF" -v p="$PCT" -v e="$ELEV" -v u="$USB" -v c="$CHASTA" \
+    -v be="$BAT_EVEIL" -v bv="$BAT_VEILLE" -v se="$SOLEIL_EVEIL" -v sv="$SOLEIL_VEILLE" 'BEGIN {
+      charge = (u == 1 || c == 1 || c == 4 || c == 5)
+      if (a == 1) print (p + 0 >= bv + 0 && e + 0 >= sv + 0) ? 1 : 0
+      else print (p + 0 >= be + 0 && e + 0 >= se + 0 && charge) ? 1 : 0 }')
+fi
+if [ "$NOUVEAU" != "$ACTIF" ]; then
+  if [ "$NOUVEAU" = 1 ]; then
+    touch $R/hold/continu
+    [ -p $R/power.cmd ] && echo "max 86400" > $R/power.cmd
+    /usr/km/live 0
+    echo "km : éveil continu au soleil (batterie $PCT %, soleil $ELEV°)" >> /tmp/km.log
+  else
+    rm -f $R/hold/continu
+    M=$MAX_EVEIL; [ -e /etc/jffs2/km_dev ] && M=86400
+    [ -p $R/power.cmd ] && echo "max $M" > $R/power.cmd
+    [ -p $R/video ] && echo "rtsp fin $(cat /etc/jffs2/km_clip 2>/dev/null || echo 60)" > $R/video
+    echo "km : fin de l'éveil continu (batterie $PCT %, soleil $ELEV°)" >> /tmp/km.log
+  fi
+  /usr/km/etat
+fi
+# prochain réveil programmé : de jour, assez souvent pour saisir le surplus solaire
+if [ -p $R/power.cmd ]; then
+  J=$(awk -v e="${ELEV:--90}" 'BEGIN { print (e + 0 > -6) ? 1 : 0 }')
+  if [ "$SOLEIL_ACTIF" = 1 ] && [ "$J" = 1 ]; then echo "reveil $REVEIL_JOUR" > $R/power.cmd
+  else echo "reveil $REVEIL_NUIT" > $R/power.cmd; fi
+fi

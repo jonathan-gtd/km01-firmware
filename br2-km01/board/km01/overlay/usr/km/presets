@@ -1,0 +1,39 @@
+#!/bin/sh
+# Positions prédéfinies des moteurs, dans /etc/jffs2/km_presets : une ligne « <pas_h> <pas_v> <nom> ».
+# « Centre » existe toujours (milieu des deux axes), sans ligne dans le fichier.
+#   presets pos <nom>       affiche « <pas_h> <pas_v> » (rien si inconnue)
+#   presets sauver <nom>    mémorise la position actuelle sous ce nom (remplace la précédente)
+#   presets suppr <nom>     supprime la position
+#   presets ha              (re)publie les listes de Home Assistant (aller à / supprimer)
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+F=/etc/jffs2/km_presets
+touch $F
+nom=$(echo "$2" | tr -d '"\\\n' | cut -c1-32)
+case "$1" in
+  pos)
+    [ "$nom" = Centre ] && { echo "1552 508"; exit 0; }
+    awk -v n="$nom" '{ a = $1; b = $2; $1 = ""; $2 = ""; sub(/^  /, ""); if ($0 == n) { print a, b; exit } }' $F ;;
+  sauver)
+    [ -n "$nom" ] && [ "$nom" != Centre ] && [ "$nom" != "—" ] || exit 1
+    set -- $(cat /etc/jffs2/km_ptz 2>/dev/null || echo 1552 508)
+    awk -v n="$nom" '{ l = $0; $1 = ""; $2 = ""; sub(/^  /, ""); if ($0 != n) print l }' $F > $F.n
+    echo "$1 $2 $nom" >> $F.n && mv $F.n $F
+    exec "$0" ha ;;
+  suppr)
+    awk -v n="$nom" '{ l = $0; $1 = ""; $2 = ""; sub(/^  /, ""); if ($0 != n) print l }' $F > $F.n && mv $F.n $F
+    exec "$0" ha ;;
+  ha)
+    CONF=/usr/km/mqtt.conf; [ -r $CONF ] || exit 0; . $CONF
+    : "${PORT:=1883}" "${TOPIC:=km01}"
+    [ -e /var/run/km/net ] || exit 0
+    O=$(awk '{ $1 = ""; $2 = ""; sub(/^  /, ""); printf ",\"%s\"", $0 }' $F)
+    D='"device":{"identifiers":["'$TOPIC'"],"name":"Caméra '$TOPIC'","manufacturer":"Anyka","model":"KM01, firmware maison"}'
+    p() { kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-presets" -q 1 -t "$1" -m "$2" -r; }
+    p homeassistant/select/${TOPIC}_preset/config '{"name":"Aller à la position","unique_id":"'$TOPIC'_preset","command_topic":"'$TOPIC'/preset/set","state_topic":"'$TOPIC'/preset","options":["—","Centre"'"$O"'],"retain":true,"icon":"mdi:map-marker-radius",'"$D"'}'
+    if [ -n "$O" ]; then
+      p homeassistant/select/${TOPIC}_preset_suppr/config '{"name":"Supprimer la position","unique_id":"'$TOPIC'_preset_suppr","command_topic":"'$TOPIC'/preset_suppr/set","state_topic":"'$TOPIC'/preset_suppr","options":["—"'"$O"'],"retain":true,"entity_category":"config","icon":"mdi:map-marker-remove",'"$D"'}'
+    else
+      p homeassistant/select/${TOPIC}_preset_suppr/config ''
+    fi
+    p "$TOPIC/preset_suppr" "—" ;;
+esac

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Vision nocturne : éclairage infrarouge (GPIO 55, 1 = allumé) selon le mode de /etc/jffs2/km_ir
+# (auto par défaut, marche, arret) ; en auto, selon la hauteur du soleil calculée ici (heure de
+# la puce, position de lieu.conf, seuil SEUIL en degrés, -2 par défaut). Écrit /var/run/km/nuit.
+# Ce modèle n'a ni photorésistance ni filtre infrarouge mécanique utilisables.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+K=/usr/km; R=/var/run/km
+MODE=$(cat /etc/jffs2/km_ir 2>/dev/null); MODE=${MODE:-auto}
+T=$(date +%s)
+[ "$T" -lt 1735689600 ] && T=$(kmpower rtc 2>/dev/null | cut -d' ' -f1)
+NUIT=0; ELEV=""
+case "$MODE" in
+  marche) NUIT=1 ;;
+  arret) NUIT=0 ;;
+  *)
+    if [ -r $K/lieu.conf ] && [ -n "$T" ]; then
+      . $K/lieu.conf
+      ELEV=$(kmpower soleil "$LAT" "$LON" "$T")
+      [ -n "$ELEV" ] && NUIT=$(awk -v e="$ELEV" -v s="${SEUIL:--2}" 'BEGIN { print (e + 0 < s + 0) ? 1 : 0 }')
+    fi ;;
+esac
+G=/sys/class/gpio/gpio55
+[ -d $G ] || echo 55 > /sys/class/gpio/export
+[ "$(cat $G/direction 2>/dev/null)" = out ] || echo out > $G/direction
+echo $NUIT > $G/value
+echo "$NUIT $MODE $ELEV" > $R/nuit

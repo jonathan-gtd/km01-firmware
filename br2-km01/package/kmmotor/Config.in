@@ -1,0 +1,4 @@
+config BR2_PACKAGE_KMMOTOR
+	bool "kmmotor"
+	help
+	  Pilotage des moteurs pas à pas PTZ de la KM01 (/dev/motor).

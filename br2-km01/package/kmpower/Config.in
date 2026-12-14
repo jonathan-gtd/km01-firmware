@@ -1,0 +1,5 @@
+config BR2_PACKAGE_KMPOWER
+	bool "kmpower"
+	help
+	  Démon d'alimentation : dialogue avec le MCU intégré à la puce Wi-Fi AIC8800M40B (veille, réveil,
+	  PIR, batterie), Wi-Fi, événements vers un script (MQTT).

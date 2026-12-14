@@ -1,0 +1,5 @@
+config BR2_PACKAGE_KMVIDEO
+	bool "kmvideo"
+	help
+	  Service vidéo : flux H.265 et photos JPEG des encodeurs du noyau Anyka AV100
+	  (/dev/venc, /dev/venc-chnN), mémoire tampon et clips à la demande.

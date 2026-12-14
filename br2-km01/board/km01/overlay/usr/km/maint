@@ -1,0 +1,16 @@
+#!/bin/sh
+# Mode maintenance : garde la caméra éveillée sans passer par SSH (/etc/jffs2/km_dev).
+# « maint on » : pose /var/run/km/hold/maint avec arrêt automatique après MAINT_MAX s (1800 = 30 min).
+# « maint off » : relâche le maintien et laisse la caméra se rendormir normalement.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+P=$(cat $R/maint.pid 2>/dev/null); [ -n "$P" ] && [ "$P" != "$PPID" ] && kill "$P" 2>/dev/null
+rm -f $R/maint.pid
+if [ "$1" = on ]; then
+  touch $R/hold/maint
+  ( sleep "${MAINT_MAX:-1800}"; /usr/km/maint off ) &
+  echo $! > $R/maint.pid
+else
+  rm -f $R/hold/maint
+fi
+/usr/km/etat

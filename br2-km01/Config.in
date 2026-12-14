@@ -1,0 +1,5 @@
+source "$BR2_EXTERNAL_KM01_PATH/package/kmpower/Config.in"
+source "$BR2_EXTERNAL_KM01_PATH/package/kmvideo/Config.in"
+source "$BR2_EXTERNAL_KM01_PATH/package/kmpub/Config.in"
+source "$BR2_EXTERNAL_KM01_PATH/package/kmmotor/Config.in"
+source "$BR2_EXTERNAL_KM01_PATH/package/kmaudio/Config.in"

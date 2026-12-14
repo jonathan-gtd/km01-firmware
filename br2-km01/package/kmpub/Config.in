@@ -1,0 +1,5 @@
+config BR2_PACKAGE_KMPUB
+	bool "kmpub"
+	help
+	  Publication MQTT 3.1.1 minimale (options de mosquitto_pub), statique et sans
+	  dépendance : mosquitto exige des bibliothèques partagées.

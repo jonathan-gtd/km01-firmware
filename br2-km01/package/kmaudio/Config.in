@@ -1,0 +1,4 @@
+config BR2_PACKAGE_KMAUDIO
+	bool "kmaudio"
+	help
+	  Lecture audio et sirène sur le haut-parleur intégré de la KM01 (/dev/pcmC0D0p).

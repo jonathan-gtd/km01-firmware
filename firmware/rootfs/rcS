@@ -1,0 +1,49 @@
+#! /bin/sh
+
+mkdir /dev/pts
+mount -a
+
+runlevel=S
+prevlevel=N
+umask 022
+export runlevel prevlevel
+hostname -F /etc/sysconfig/HOSTNAME
+
+/bin/mount -t romfs -o ro /dev/mtdblock7 /usr
+
+ifconfig lo 127.0.0.1
+# firmware KM01 : récupération par carte SD (km01/recovery + km01/app.bin)
+[ -x /init/kmrec ] && /init/kmrec
+if [ -f /etc/jffs2/core_dump ];then
+    echo "enter core dump mode"
+
+    umask 077
+    ulimit -c unlimited
+    ulimit -a
+    echo "/mnt/tf/%e_%t.core" > /proc/sys/kernel/core_pattern
+
+    insmod /usr/modules/ak_mmc.ko
+    insmod /usr/modules/exfat.ko
+    sleep 2
+    mkdir /mnt/tf/;mount /dev/mmcblk0p1 /mnt/tf
+
+    if [ -f /mnt/tf/app.out_nostrip ];then
+        /mnt/tf/app.out_nostrip
+        sync
+        umount /mnt/tf
+        exit -1
+    fi
+    app.out&
+elif [ -f /etc/jffs2/no_start_app ];then
+    echo "skip app start..."
+else
+    app.out&
+fi
+
+echo 1 > /proc/sys/vm/compact_memory
+echo 1 > /proc/sys/vm/compact_unevictable_allowed
+echo 500 > /proc/sys/vm/extfrag_threshold
+echo 2 > /proc/sys/vm/dirty_background_ratio
+echo 2 > /proc/sys/vm/dirty_ratio
+echo 128 > /proc/sys/vm/min_free_kbytes
+echo 300 > /proc/sys/vm/dirty_expire_centisecs

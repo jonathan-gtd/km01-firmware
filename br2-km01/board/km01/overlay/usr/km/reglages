@@ -1,0 +1,20 @@
+#!/bin/sh
+# Réglages modifiables depuis Home Assistant : /etc/jffs2/km_reglages, lignes CLÉ='valeur', qui
+# priment sur les valeurs par défaut de /usr/km/km.conf.
+#   reglages set <CLÉ> <valeur>      enregistre (caractères ' et \ retirés)
+#   reglages get <CLÉ>               valeur en vigueur
+# Lecture dans les scripts :  . /usr/km/km.conf; [ -r /etc/jffs2/km_reglages ] && . /etc/jffs2/km_reglages
+F=/etc/jffs2/km_reglages
+case "$1" in
+  set)
+    case "$2" in ''|*[!A-Z0-9_]*) exit 1 ;; esac
+    v=$(printf '%s' "$3" | tr -d "'\\\\\n")
+    touch $F
+    grep -v "^$2=" $F > $F.n
+    echo "$2='$v'" >> $F.n && mv $F.n $F ;;
+  get)
+    case "$2" in ''|*[!A-Z0-9_]*) exit 1 ;; esac
+    [ -r /usr/km/km.conf ] && . /usr/km/km.conf
+    [ -r $F ] && . $F
+    eval "printf '%s\n' \"\${$2}\"" ;;
+esac

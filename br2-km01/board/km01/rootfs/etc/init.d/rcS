@@ -1,0 +1,23 @@
+#!/bin/sh
+# Démarrage de la partition système libre KM01. Le noyau a déjà chargé les modules de /init
+# (liste /init/len.bin) et monté devtmpfs sur /dev.
+PATH=/bin:/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /var
+mount -t tmpfs tmpfs /mnt
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+mount -t romfs -o ro /dev/mtdblock7 /usr          # APP : programmes et réglages (Buildroot)
+mount -t jffs2 /dev/mtdblock8 /etc/jffs2          # CONF : clé SSH, mode développement, journal
+hostname km01
+ifconfig lo 127.0.0.1 up
+# réglages mémoire du système d'origine (tampons DMA de la vidéo)
+echo 1 > /proc/sys/vm/compact_memory
+echo 1 > /proc/sys/vm/compact_unevictable_allowed
+echo 500 > /proc/sys/vm/extfrag_threshold
+echo 2 > /proc/sys/vm/dirty_background_ratio
+echo 2 > /proc/sys/vm/dirty_ratio
+echo 128 > /proc/sys/vm/min_free_kbytes
+echo 300 > /proc/sys/vm/dirty_expire_centisecs
+[ -x /usr/bin/app.out ] && /usr/bin/app.out &

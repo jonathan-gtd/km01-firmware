@@ -1,0 +1,15 @@
+#!/bin/sh
+# Photo à la demande : prend une photo JPEG via kmvideo et la publie sur MQTT (<TOPIC>/photo).
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+CONF=/usr/km/mqtt.conf; [ -r "$CONF" ] || exit 0; . "$CONF"
+: "${PORT:=1883}" "${TOPIC:=km01}"
+[ -p $R/video ] || exit 0
+HOLD=$R/hold/snap.$$
+touch "$HOLD"
+trap 'rm -f "$HOLD" /tmp/snap_req.jpg' EXIT INT TERM
+rm -f /tmp/snap_req.jpg
+[ "$(cut -d' ' -f1 $R/nuit 2>/dev/null)" = 1 ] && sleep 1
+echo "snap /tmp/snap_req.jpg" > $R/video
+i=0; while [ ! -e /tmp/snap_req.jpg ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
+[ -e /tmp/snap_req.jpg ] && kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-snap" -q 1 -t "$TOPIC/photo" -f /tmp/snap_req.jpg -r
