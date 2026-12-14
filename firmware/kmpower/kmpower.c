@@ -1061,6 +1061,10 @@ static int __attribute__((noreturn)) run_daemon(void)
     long cloud_a = now_ms() + (reason == 16 ? 300000L : 0);
     if (D.cloud && reason == 16) LOG("coupure de courant : mode simple pendant 5 min (SSH direct)");
     if (reason == 3 && D.min_awake_s < 120) D.min_awake_s = 120;   /* réveil à distance : laisser le temps de regarder */
+    /* réveil à distance : il est passé par la connexion de maintien, que la puce garde ; elle ne la
+       signale donc pas de nouveau (P_P2P_STATUS) et standby() la croirait perdue (Wi-Fi coupé en veille).
+       Une perte pendant l'éveil est signalée par la puce et remet p2p_online à 0. */
+    if (reason == 3 && D.cloud) D.p2p_online = 1;
     int cap = get_power(0);
     hook("wake", "reason=%s code=%d cap=%d", reason_name(reason), reason, cap);
     if (cap >= 0 && cap <= 3) { LOG("batterie à %d %% : veille forcée", cap); standby(); }
