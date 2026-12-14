@@ -1,0 +1,80 @@
+#!/bin/sh
+# Applique une commande : cmd <objet> <valeur>. Appelé par commandes (MQTT <TOPIC>/<objet>/set, depuis
+# Home Assistant) et par la page web (cgi-bin/cmd) : les deux passent par ici, puis l'état est
+# republié (etat), ce qui garde Home Assistant et la page synchronisés.
+#   lumiere ON|OFF ; infrarouge auto|marche|arret ; maint ON|OFF
+#   pir_en ON|OFF ; pir_sens tres_basse|basse|moyenne|haute|tres_haute
+#   snap snap ; live ON|OFF ; sirene <s|bip|stop>
+#   ptz gauche|droite|haut|bas|centre|calibrer ; pan -100…100 (%, gauche → droite) ;
+#   tilt 0…100 (%, droit devant → vers le bas). Après un mouvement : photo et positions.
+#   preset <nom> (aller à) ; preset_nom <nom> (mémoriser ici) ; preset_suppr <nom>
+#   clip_duree <s> (enregistrement après la dernière détection) ; son ON|OFF (micro des clips)
+#   sd ON|OFF (copie des clips sur la carte SD) ; soleil ON|OFF ; bat_eveil, bat_veille (%),
+#   soleil_eveil, soleil_veille (degrés) ; ntp <serveur> ; osd ON|OFF (horodatage incrusté)
+# Code de sortie 2 : objet ou valeur refusés.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+R=/var/run/km
+o=$1; val=$2
+[ -n "$o" ] && [ -n "$val" ] || exit 2
+TOPIC=km01; [ -r /usr/km/mqtt.conf ] && . /usr/km/mqtt.conf
+: "${PORT:=1883}" "${TOPIC:=km01}"
+case "$o" in
+  lumiere) if [ "$val" = ON ]; then /usr/km/lumiere on; else /usr/km/lumiere off; fi ;;
+  maint)   if [ "$val" = ON ]; then /usr/km/maint on; else /usr/km/maint off; fi ;;
+  live)    if [ "$val" = ON ]; then /usr/km/live >/dev/null 2>&1 & else /usr/km/live off >/dev/null 2>&1 & fi ;;
+  snap)    /usr/km/snap >/dev/null 2>&1 & ;;
+  sirene)  /usr/km/sirene "$val" >/dev/null 2>&1 & ;;
+  infrarouge)
+    case "$val" in auto|marche|arret) echo "$val" > /etc/jffs2/km_ir; /usr/km/jour-nuit ;; *) exit 2 ;; esac ;;
+  pir_en)
+    if [ "$val" = ON ]; then
+      echo on > /etc/jffs2/km_pir; [ -p $R/power.cmd ] && echo "pir on" > $R/power.cmd
+    else
+      echo off > /etc/jffs2/km_pir; [ -p $R/power.cmd ] && echo "pir off" > $R/power.cmd
+    fi ;;
+  pir_sens)
+    case "$val" in tres_basse|basse|moyenne|haute|tres_haute)
+      echo "$val" > /etc/jffs2/km_pir_sens
+      [ -p $R/power.cmd ] && echo "pir_sens $val" > $R/power.cmd ;;
+    *) exit 2 ;;
+    esac ;;
+  ptz|pan|tilt|preset) /usr/km/ptz "$TOPIC/$o" "$val" >/dev/null 2>&1 & exit 0 ;;   # ptz republie lui-même
+  preset_nom)
+    /usr/km/presets sauver "$val" || exit 2
+    [ -e $R/net ] && [ -n "$HOST" ] &&
+      kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-cmdp" -t "$TOPIC/preset_nom" -m "" -r ;;
+  preset_suppr) /usr/km/presets suppr "$val" ;;
+  clip_duree)
+    case "$val" in ''|*[!0-9]*) exit 2 ;; esac
+    [ "$val" -lt 10 ] && val=10; [ "$val" -gt 300 ] && val=300
+    echo "$val" > /etc/jffs2/km_clip ;;
+  soleil)
+    if [ "$val" = ON ]; then /usr/km/reglages set SOLEIL_ACTIF 1; else /usr/km/reglages set SOLEIL_ACTIF 0; fi
+    /usr/km/soleil ;;
+  bat_eveil|bat_veille|soleil_eveil|soleil_veille)
+    case "$val" in ''|*[!0-9.-]*) exit 2 ;; esac
+    /usr/km/reglages set "$(echo "$o" | tr a-z A-Z)" "${val%.*}"; /usr/km/soleil ;;
+  sd)
+    if [ "$val" = ON ]; then /usr/km/reglages set SD_CLIPS 1; else /usr/km/reglages set SD_CLIPS 0; fi ;;
+  ntp)
+    case "$val" in *[!A-Za-z0-9.:-]*) exit 2 ;; esac
+    [ "$val" = - ] && val=""            # « - » : la passerelle
+    /usr/km/reglages set NTP_SERVEUR "$val" ;;
+  osd)
+    if [ "$val" = ON ]; then
+      /usr/km/reglages set OSD 1
+      [ -p $R/video ] && echo "osd on $(/usr/km/reglages get OSD_ECHELLE)" > $R/video
+    else
+      /usr/km/reglages set OSD 0
+      [ -p $R/video ] && echo "osd off" > $R/video
+    fi ;;
+  son)
+    if [ "$val" = ON ]; then
+      echo on > /etc/jffs2/km_son; [ -p $R/video ] && echo "audio on $(cat /etc/jffs2/km_son_gain 2>/dev/null || echo 5)" > $R/video
+    else
+      echo off > /etc/jffs2/km_son; [ -p $R/video ] && echo "audio off" > $R/video
+    fi ;;
+  *) exit 2 ;;
+esac
+/usr/km/etat
+exit 0

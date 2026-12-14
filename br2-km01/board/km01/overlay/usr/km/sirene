@@ -4,7 +4,7 @@
 PATH=/usr/bin:/usr/sbin:/bin:/sbin
 R=/var/run/km
 if [ "$1" = stop ]; then
-  killall kmaudio 2>/dev/null
+  [ -s $R/sirene.pid ] && kill "$(cat $R/sirene.pid)" 2>/dev/null   # pas killall : le micro des clips est aussi kmaudio
   rm -f $R/hold/sirene
   exit 0
 fi
@@ -16,9 +16,11 @@ HOLD=$R/hold/sirene
 LOCK=$R/sirene.lock
 mkdir "$LOCK" 2>/dev/null || exit 0
 touch "$HOLD"
-trap 'rmdir "$LOCK" 2>/dev/null; rm -f "$HOLD"' EXIT INT TERM
+trap 'rmdir "$LOCK" 2>/dev/null; rm -f "$HOLD" $R/sirene.pid' EXIT INT TERM
 [ -e /dev/pcmC0D0p ] || insmod /usr/modules/ak_pcm.ko 2>/dev/null
 case "$1" in
-  bip) kmaudio bip ;;
-  *)   kmaudio sirene "${1:-5}" ;;
+  bip) kmaudio bip & ;;
+  *)   kmaudio sirene "${1:-5}" & ;;
 esac
+echo $! > $R/sirene.pid
+wait

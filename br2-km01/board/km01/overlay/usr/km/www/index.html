@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caméra KM01</title>
+<style>
+  :root {
+    --fond: #f4f5f7; --carte: #ffffff; --texte: #1d2330; --doux: #667085; --trait: #e3e6ec;
+    --accent: #2f6fdf; --accent-texte: #ffffff; --ok: #1f9d55; --veille: #b7791f; --hs: #c53030;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fond: #111418; --carte: #1b2027; --texte: #e6e9ee; --doux: #9aa4b2; --trait: #2a313b; --accent: #5b8ef0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--fond); color: var(--texte); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; background: var(--carte); border-bottom: 1px solid var(--trait); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  .pastille { padding: 3px 10px; border-radius: 999px; font-size: 13px; color: #fff; background: var(--doux); }
+  .pastille.ok { background: var(--ok); } .pastille.hs { background: var(--hs); }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .colonne { display: grid; gap: 16px; }
+  section { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 14px 16px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--doux); margin: 0 0 10px; }
+  .ecran { position: relative; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+  .ecran img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .ecran .info { position: absolute; left: 10px; bottom: 10px; color: #fff; background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; font-size: 13px; }
+  .ligne { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--trait); }
+  .ligne:first-of-type { border-top: 0; }
+  .ligne .nom { flex: 1; }
+  .ligne .val { color: var(--doux); text-align: right; }
+  button { font: inherit; border: 1px solid var(--trait); background: var(--fond); color: var(--texte); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.principal { background: var(--accent); color: var(--accent-texte); border-color: var(--accent); }
+  .boutons { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; align-items: center; }
+  select, input[type=number], input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid var(--trait); border-radius: 7px; background: var(--fond); color: var(--texte); }
+  input[type=number] { width: 90px; } input[type=range] { width: 170px; }
+  .interrupteur { position: relative; width: 42px; height: 24px; flex: none; }
+  .interrupteur input { opacity: 0; width: 0; height: 0; }
+  .interrupteur span { position: absolute; inset: 0; background: var(--trait); border-radius: 24px; transition: .2s; cursor: pointer; }
+  .interrupteur span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+  .interrupteur input:checked + span { background: var(--accent); }
+  .interrupteur input:checked + span::before { transform: translateX(18px); }
+  .pad { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; justify-content: center; margin: 4px 0 10px; }
+  .pad button { height: 40px; padding: 0; }
+  .note { color: var(--doux); font-size: 13px; margin: 8px 0 0; }
+  pre { margin: 0; max-height: 420px; overflow: auto; font-size: 12px; line-height: 1.35; white-space: pre-wrap; word-break: break-all; }
+  details summary { cursor: pointer; color: var(--doux); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Caméra KM01</h1>
+  <span class="pastille" id="pastille">…</span>
+</header>
+<main>
+  <div class="colonne">
+    <section>
+      <h2>Image</h2>
+      <div class="ecran"><img id="photo" alt=""><span class="info" id="info"></span></div>
+      <div class="boutons">
+        <label class="interrupteur"><input type="checkbox" id="continu" checked><span></span></label> Image en continu
+        <button id="unephoto">Photo</button>
+      </div>
+      <div id="g-image"></div>
+      <p class="note">Tant que cette page est ouverte, la caméra reste éveillée (au plus la durée d'éveil
+        maximale, ou une heure avec « Rester éveillée »). Réglages communs avec Home Assistant.</p>
+    </section>
+    <section><h2>Moteurs</h2>
+      <div class="pad">
+        <span></span><button data-ptz="haut" title="Haut">▲</button><span></span>
+        <button data-ptz="gauche" title="Gauche">◀</button><button data-ptz="centre" title="Centrer">●</button><button data-ptz="droite" title="Droite">▶</button>
+        <span></span><button data-ptz="bas" title="Bas">▼</button><span></span>
+      </div>
+      <div id="g-moteurs"></div>
+    </section>
+    <section><h2>Journal</h2>
+      <details id="journal-d"><summary>Afficher la fin du journal</summary><pre id="journal"></pre></details>
+    </section>
+  </div>
+  <div class="colonne">
+    <section><h2>Éclairage et sirène</h2><div id="g-eclairage"></div></section>
+    <section><h2>Détection et clips</h2><div id="g-detection"></div></section>
+    <section><h2>Énergie</h2><div id="g-energie"></div></section>
+    <section><h2>Système</h2><div id="g-systeme"></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let E = null;                       // dernier état lu
+let joignable = false;
+
+async function cmd(o, v) {
+  try {
+    const r = await fetch(`cgi-bin/cmd?o=${encodeURIComponent(o)}&v=${encodeURIComponent(v)}`, { method: "POST" });
+    if (!r.ok) throw new Error(r.status);
+  } catch (e) { alert(`Commande refusée (${o}) : ${e.message}`); }
+  setTimeout(lire, 400);
+}
+
+// ----- construction des lignes (une fois), puis mise à jour des valeurs
+const maj = [];                     // fonctions appelées à chaque état
+function ligne(groupe, nom, el) {
+  const d = document.createElement("div"); d.className = "ligne";
+  const n = document.createElement("span"); n.className = "nom"; n.textContent = nom;
+  d.append(n, el); $(groupe).append(d); return d;
+}
+function texte(groupe, nom, f) {
+  const v = document.createElement("span"); v.className = "val";
+  ligne(groupe, nom, v); maj.push(() => { v.textContent = f(E) ?? "—"; });
+}
+function inter(groupe, nom, cle, objet = cle) {
+  const l = document.createElement("label"); l.className = "interrupteur";
+  const i = document.createElement("input"); i.type = "checkbox"; l.append(i, document.createElement("span"));
+  i.onchange = () => cmd(objet, i.checked ? "ON" : "OFF");
+  ligne(groupe, nom, l); maj.push(() => { i.checked = E[cle] === "ON"; });
+}
+function choix(groupe, nom, cle, options, objet = cle) {
+  const s = document.createElement("select");
+  for (const [v, t] of options) { const o = document.createElement("option"); o.value = v; o.textContent = t; s.append(o); }
+  s.onchange = () => cmd(objet, s.value);
+  ligne(groupe, nom, s); maj.push(() => { if (document.activeElement !== s) s.value = E[cle]; });
+}
+function nombre(groupe, nom, cle, min, max, pas, unite) {
+  const w = document.createElement("span");
+  const i = document.createElement("input"); i.type = "number"; i.min = min; i.max = max; i.step = pas;
+  i.onchange = () => cmd(cle, i.value);
+  w.append(i, ` ${unite}`); ligne(groupe, nom, w);
+  maj.push(() => { if (document.activeElement !== i) i.value = E[cle]; });
+}
+function curseur(groupe, nom, f, objet, min, max) {
+  const w = document.createElement("span");
+  const i = document.createElement("input"); i.type = "range"; i.min = min; i.max = max;
+  const v = document.createElement("span"); v.className = "val"; v.style.minWidth = "3.5em"; v.style.display = "inline-block";
+  i.oninput = () => { v.textContent = `${i.value} %`; };
+  i.onchange = () => cmd(objet, i.value);
+  w.append(i, v); ligne(groupe, nom, w);
+  maj.push(() => { if (document.activeElement !== i) { i.value = f(E); v.textContent = `${f(E)} %`; } });
+}
+function boutons(groupe, nom, liste) {
+  const w = document.createElement("span"); w.className = "boutons";
+  for (const [t, o, v] of liste) { const b = document.createElement("button"); b.textContent = t; b.onclick = () => cmd(o, v); w.append(b); }
+  ligne(groupe, nom, w);
+}
+const date = (t) => t ? new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : null;
+const duree = (s) => s == null ? null : s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+
+// Image
+inter("g-image", "Flux vers Frigate", "flux", "live");
+inter("g-image", "Horodatage", "osd");
+
+// Moteurs
+curseur("g-moteurs", "Horizontal (gauche → droite)", (e) => e.ptz.pan, "pan", -100, 100);
+curseur("g-moteurs", "Vertical (devant → bas)", (e) => e.ptz.tilt, "tilt", 0, 100);
+{
+  const w = document.createElement("span"); w.className = "boutons";
+  const s = document.createElement("select");
+  const aller = document.createElement("button"); aller.textContent = "Aller";
+  const suppr = document.createElement("button"); suppr.textContent = "Supprimer";
+  aller.onclick = () => cmd("preset", s.value);
+  suppr.onclick = () => { if (s.value !== "Centre" && confirm(`Supprimer « ${s.value} » ?`)) cmd("preset_suppr", s.value); };
+  w.append(s, aller, suppr); ligne("g-moteurs", "Positions", w);
+  let liste = "";
+  maj.push(() => {
+    const l = JSON.stringify(E.presets);
+    if (l !== liste) {
+      liste = l; const v = s.value; s.replaceChildren();
+      for (const p of E.presets) { const o = document.createElement("option"); o.value = o.textContent = p; s.append(o); }
+      if (E.presets.includes(v)) s.value = v;
+    }
+  });
+}
+{
+  const w = document.createElement("span"); w.className = "boutons";
+  const i = document.createElement("input"); i.type = "text"; i.maxLength = 32; i.placeholder = "nom";
+  const b = document.createElement("button"); b.textContent = "Mémoriser";
+  b.onclick = () => { if (i.value.trim()) { cmd("preset_nom", i.value.trim()); i.value = ""; } };
+  w.append(i, b); ligne("g-moteurs", "Position actuelle", w);
+}
+texte("g-moteurs", "Position atteinte", (e) => e.preset);
+texte("g-moteurs", "Calibrage", (e) => ({ ok: `fait le ${date(e.ptz_cal.t)}`, en_cours: "en cours", a_refaire: "à refaire" })[e.ptz_cal.etat] ?? "jamais fait");
+boutons("g-moteurs", "Calibrer (butées)", [["Calibrer", "ptz", "calibrer"]]);
+document.querySelectorAll("[data-ptz]").forEach((b) => { b.onclick = () => cmd("ptz", b.dataset.ptz); });
+
+// Éclairage
+inter("g-eclairage", "Lumière blanche", "lumiere");
+choix("g-eclairage", "Infrarouge", "infrarouge/mode", [["auto", "auto (soleil)"], ["marche", "marche"], ["arret", "arrêt"]], "infrarouge");
+texte("g-eclairage", "Vision nocturne", (e) => e.vision_nocturne === "ON" ? "oui" : "non");
+boutons("g-eclairage", "Sirène", [["Bip", "sirene", "bip"], ["5 s", "sirene", "5"], ["Stop", "sirene", "stop"]]);
+
+// Détection
+inter("g-detection", "Détection PIR", "pir_en");
+choix("g-detection", "Sensibilité", "pir_sens", [["tres_basse", "très basse"], ["basse", "basse"], ["moyenne", "moyenne"], ["haute", "haute"], ["tres_haute", "très haute"]]);
+nombre("g-detection", "Enregistrement après détection", "clip_duree", 10, 300, 10, "s");
+inter("g-detection", "Son des clips", "son");
+inter("g-detection", "Copie des clips sur carte SD", "sd");
+texte("g-detection", "Carte SD libre", (e) => e.sd_libre != null ? `${e.sd_libre} Mo` : null);
+texte("g-detection", "Mode économie batterie", (e) => e.eco === "ON" ? "oui (ni clip ni moteur)" : "non");
+
+// Énergie
+texte("g-energie", "Batterie", (e) => e.batterie.pct != null ? `${e.batterie.pct} %` + (e.power?.volt ? ` (${(e.power.volt / 1000).toFixed(3)} V)` : "") : null);
+texte("g-energie", "Charge", (e) => ({ 0: "non", 1: "en charge", 4: "chargée", 5: "chargée" })[e.batterie.chasta] ?? null);
+texte("g-energie", "Alimentation USB", (e) => e.batterie.usb == null ? null : e.batterie.usb == 1 ? "oui" : "non");
+inter("g-energie", "Rester éveillée (1 h)", "maint");
+inter("g-energie", "Éveil continu au soleil", "soleil");
+nombre("g-energie", "Batterie pour s'éveiller", "bat_eveil", 50, 100, 1, "%");
+nombre("g-energie", "Batterie pour se rendormir", "bat_veille", 20, 100, 1, "%");
+nombre("g-energie", "Soleil pour s'éveiller", "soleil_eveil", -10, 60, 1, "°");
+nombre("g-energie", "Soleil pour se rendormir", "soleil_veille", -10, 60, 1, "°");
+texte("g-energie", "Éveil continu actif", (e) => e.continu === "ON" ? "oui" : "non");
+
+// Système
+texte("g-systeme", "Firmware", (e) => e.systeme.version || null);
+texte("g-systeme", "Heure de la caméra", (e) => date(e.systeme.heure) + (e.systeme.heure_ok ? "" : " (non synchronisée)"));
+{
+  const w = document.createElement("span"); w.className = "boutons";
+  const i = document.createElement("input"); i.type = "text"; i.maxLength = 64; i.placeholder = "passerelle";
+  const b = document.createElement("button"); b.textContent = "Enregistrer";
+  b.onclick = () => cmd("ntp", i.value.trim() || "-");
+  w.append(i, b); ligne("g-systeme", "Serveur NTP", w);
+  maj.push(() => { if (document.activeElement !== i) i.value = E.ntp || ""; });
+}
+texte("g-systeme", "Éveillée depuis", (e) => duree(e.systeme.uptime));
+texte("g-systeme", "Durée d'éveil maximale", (e) => e.systeme.dev ? "illimitée (mode développement)" : duree(e.systeme.max_eveil));
+texte("g-systeme", "Cause du réveil", (e) => e.wake?.reason ?? null);
+texte("g-systeme", "Wi-Fi", (e) => e.wifi_rssi ? `${e.wifi_rssi} dBm` : null);
+texte("g-systeme", "Mémoire disponible", (e) => `${e.systeme.memoire_libre} Mo`);
+texte("g-systeme", "Réveils PIR (faux)", (e) => e.dbg ? `${e.dbg.pir_cnt} (${e.dbg.pir_false})` : null);
+
+// ----- lecture de l'état
+async function lire() {
+  try {
+    const r = await fetch("cgi-bin/etat", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    E = await r.json();
+    joignable = true;
+    for (const f of maj) { try { f(); } catch (e) { /* valeur absente */ } }
+    $("pastille").textContent = "éveillée"; $("pastille").className = "pastille ok";
+  } catch (e) {
+    joignable = false;
+    $("pastille").textContent = "injoignable (endormie ?)"; $("pastille").className = "pastille hs";
+  }
+}
+
+// ----- image : une photo après l'autre tant que « Image en continu » est coché et la page visible
+let enCours = false;
+async function photo() {
+  if (enCours || !joignable) return;
+  enCours = true;
+  try {
+    const t0 = performance.now();
+    const r = await fetch(`cgi-bin/photo?${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const u = URL.createObjectURL(await r.blob());
+    const img = $("photo"); const ancien = img.src;
+    img.src = u; if (ancien.startsWith("blob:")) URL.revokeObjectURL(ancien);
+    $("info").textContent = `${new Date().toLocaleTimeString("fr-FR")} · ${Math.round(performance.now() - t0)} ms`;
+  } catch (e) { $("info").textContent = "pas de photo"; }
+  enCours = false;
+}
+async function boucle() {
+  if ($("continu").checked && !document.hidden) await photo();
+  setTimeout(boucle, 300);
+}
+$("unephoto").onclick = photo;
+
+$("journal-d").ontoggle = async () => {
+  if (!$("journal-d").open) return;
+  const r = await fetch("cgi-bin/journal", { cache: "no-store" });
+  $("journal").textContent = await r.text();
+  $("journal").scrollTop = $("journal").scrollHeight;
+};
+
+lire().then(boucle);
+setInterval(() => { if (!document.hidden) lire(); }, 3000);
+</script>
+</body>
+</html>

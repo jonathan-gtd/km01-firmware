@@ -54,6 +54,7 @@ case "$1:$2" in
   */pan:*) kmmotor aller 0 "$(awk -v p="$2" 'BEGIN { printf "%.0f", 1550 - p * 1550 / 100 }')" ;;     # -100…100 %
   */tilt:*) kmmotor aller 1 "$(awk -v p="$2" 'BEGIN { printf "%.0f", 1020 - p * 1020 / 100 }')" ;;    # 0…100 % vers le bas
 esac
+[ -n "$PRESET" ] && echo "$PRESET" > $R/preset   # pour la page web
 . /usr/km/mqtt.conf; : "${PORT:=1883}" "${TOPIC:=km01}"
 [ -n "$PRESET" ] && kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-ptzp" -q 1 -t "$TOPIC/preset" -m "$PRESET" -r
 /usr/km/etat

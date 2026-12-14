@@ -1,14 +1,7 @@
 #!/bin/sh
 # Commandes de Home Assistant : MQTT <TOPIC>/<objet>/set, retenues pour qu'une caméra endormie
-# les trouve à son réveil (kmcloud la réveille), puis effacées une fois appliquées.
-#   lumiere/set ON|OFF ; infrarouge/set auto|marche|arret ; maint/set ON|OFF
-#   pir_en/set ON|OFF ; pir_sens/set tres_basse|basse|moyenne|haute|tres_haute
-#   snap/set snap ; live/set ON|OFF ; sirene/set <s|bip|stop>
-#   ptz/set gauche|droite|haut|bas|centre|calibrer ; pan/set -100…100 (%, gauche → droite) ;
-#   tilt/set 0…100 (%, droit devant → vers le bas). Après un mouvement : photo et positions.
-#   preset/set <nom> (aller à) ; preset_nom/set <nom> (mémoriser ici) ; preset_suppr/set <nom>
-#   clip_duree/set <s> (enregistrement après la dernière détection) ; son/set ON|OFF (micro des clips)
-#   sd/set ON|OFF (copie des clips sur la carte SD) ; soleil/set ON|OFF ; bat_eveil, bat_veille (%), soleil_eveil, soleil_veille (degrés) ; ntp/set <serveur>
+# les trouve à son réveil (kmcloud la réveille), appliquées par cmd (liste des objets dans cmd),
+# puis effacées.
 PATH=/usr/bin:/usr/sbin:/bin:/sbin
 CONF=/usr/km/mqtt.conf; [ -r $CONF ] || exit 0; . $CONF
 : "${PORT:=1883}" "${TOPIC:=km01}"
@@ -18,57 +11,8 @@ while :; do
   kmpub -S -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-cmd" -t "$TOPIC/+/set" |
   while read -r sujet val; do
     [ -n "$val" ] || continue
-    case "$sujet" in
-      */lumiere/set) if [ "$val" = ON ]; then /usr/km/lumiere on; else /usr/km/lumiere off; fi ;;
-      */maint/set)   if [ "$val" = ON ]; then /usr/km/maint on; else /usr/km/maint off; fi ;;
-      */live/set)    if [ "$val" = ON ]; then /usr/km/live & else /usr/km/live off & fi ;;
-      */snap/set)    /usr/km/snap & ;;
-      */sirene/set)  /usr/km/sirene "$val" & ;;
-      */infrarouge/set)
-        case "$val" in auto|marche|arret) echo "$val" > /etc/jffs2/km_ir; /usr/km/jour-nuit; /usr/km/etat ;; esac ;;
-      */pir_en/set)
-        if [ "$val" = ON ]; then
-          echo on > /etc/jffs2/km_pir; [ -p $R/power.cmd ] && echo "pir on" > $R/power.cmd
-        else
-          echo off > /etc/jffs2/km_pir; [ -p $R/power.cmd ] && echo "pir off" > $R/power.cmd
-        fi
-        /usr/km/etat ;;
-      */pir_sens/set)
-        case "$val" in tres_basse|basse|moyenne|haute|tres_haute)
-          echo "$val" > /etc/jffs2/km_pir_sens
-          [ -p $R/power.cmd ] && echo "pir_sens $val" > $R/power.cmd
-          /usr/km/etat ;;
-        esac ;;
-      */ptz/set|*/pan/set|*/tilt/set|*/preset/set) /usr/km/ptz "${sujet%/set}" "$val" & ;;
-      */preset_nom/set)   /usr/km/presets sauver "$val"
-                          kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-cmdp" -t "$TOPIC/preset_nom" -m "" -r ;;
-      */preset_suppr/set) /usr/km/presets suppr "$val" ;;
-      */clip_duree/set)
-        case "$val" in ''|*[!0-9]*) ;; *)
-          [ "$val" -lt 10 ] && val=10; [ "$val" -gt 300 ] && val=300
-          echo "$val" > /etc/jffs2/km_clip; /usr/km/etat ;;
-        esac ;;
-      */soleil/set)
-        if [ "$val" = ON ]; then /usr/km/reglages set SOLEIL_ACTIF 1; else /usr/km/reglages set SOLEIL_ACTIF 0; fi
-        /usr/km/soleil; /usr/km/etat ;;
-      */bat_eveil/set|*/bat_veille/set|*/soleil_eveil/set|*/soleil_veille/set)
-        case "$val" in ''|*[!0-9.-]*) ;; *)
-          k=$(echo "${sujet%/set}" | sed 's|.*/||' | tr a-z A-Z)
-          /usr/km/reglages set "$k" "${val%.*}"; /usr/km/soleil; /usr/km/etat ;;
-        esac ;;
-      */sd/set)
-        if [ "$val" = ON ]; then /usr/km/reglages set SD_CLIPS 1; else /usr/km/reglages set SD_CLIPS 0; fi
-        /usr/km/etat ;;
-      */ntp/set)
-        case "$val" in *[!A-Za-z0-9.:-]*) ;; *) /usr/km/reglages set NTP_SERVEUR "$val"; /usr/km/etat ;; esac ;;
-      */son/set)
-        if [ "$val" = ON ]; then
-          echo on > /etc/jffs2/km_son; [ -p $R/video ] && echo "audio on $(cat /etc/jffs2/km_son_gain 2>/dev/null || echo 5)" > $R/video
-        else
-          echo off > /etc/jffs2/km_son; [ -p $R/video ] && echo "audio off" > $R/video
-        fi
-        /usr/km/etat ;;
-    esac
+    o=${sujet%/set}; o=${o##*/}
+    /usr/km/cmd "$o" "$val"
     kmpub -h "$HOST" -p "$PORT" -u "$USER" -P "$PASS" -i "$TOPIC-cmdx" -t "$sujet" -m "" -r
   done
   sleep 5

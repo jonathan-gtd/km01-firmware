@@ -1,0 +1,13 @@
+#!/bin/sh
+# Commande depuis la page web : POST cgi-bin/cmd?o=<objet>&v=<valeur> (encodés), appliquée par cmd.
+# (busybox httpd ne lit « Status: » qu'en première ligne de la réponse)
+cut -d. -f1 /proc/uptime > /var/run/km/web.vu; touch /var/run/km/hold/web
+o=""; v=""
+for kv in $(echo "$QUERY_STRING" | tr '&' ' '); do
+  case "$kv" in o=*) o=$(httpd -d "${kv#o=}") ;; v=*) v=$(httpd -d "${kv#v=}") ;; esac
+done
+if [ "$REQUEST_METHOD" != POST ]; then S="405 Method Not Allowed"; R=false
+elif /usr/km/cmd "$o" "$v" >/dev/null 2>&1; then S=""; R=true
+else S="400 Bad Request"; R=false; fi
+[ -n "$S" ] && printf 'Status: %s\r\n' "$S"
+printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n{"ok":%s}\n' "$R"

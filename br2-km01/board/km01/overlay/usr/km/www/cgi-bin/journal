@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fin du journal de la caméra (texte).
+printf 'Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+tail -n 300 /tmp/km.log 2>/dev/null

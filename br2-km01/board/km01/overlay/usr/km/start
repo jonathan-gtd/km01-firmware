@@ -4,6 +4,9 @@ K=/usr/km
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin   # busybox libre (/usr) avant celui d’origine
 J=/etc/jffs2
 echo "km : démarrage $(cat /proc/uptime)"
+# Fuseau horaire (FUSEAU de km.conf) pour tout ce qui suit : horodatage, noms des clips
+FUSEAU=$([ -r $K/km.conf ] && . $K/km.conf 2>/dev/null; echo "$FUSEAU")
+[ -n "$FUSEAU" ] && export TZ="$FUSEAU"
 
 grep -q " $J " /proc/mounts || mount -t jffs2 /dev/mtdblock8 $J || echo "km : $J non monté"
 mkdir -p /var/run/km/hold /var/root/.ssh
@@ -17,6 +20,10 @@ $K/jour-nuit
 # (mode développement : /etc/jffs2/essai/kmvideo, s'il existe, essayé à la place de celui de /usr)
 KV=kmvideo; [ -e $J/km_dev ] && [ -x $J/essai/kmvideo ] && KV=$J/essai/kmvideo
 $KV daemon &
+# Horodatage incrusté (OSD, OSD_ECHELLE de km.conf ; réglage de HA dans km_reglages)
+( set -- $([ -r $K/km.conf ] && . $K/km.conf 2>/dev/null; [ -r $J/km_reglages ] && . $J/km_reglages; echo "${OSD:-1} ${OSD_ECHELLE:-2}")
+  i=0; while [ ! -p /var/run/km/video ] && [ $i -lt 100 ]; do usleep 100000; i=$((i + 1)); done
+  [ "$1" = 1 ] && echo "osd on $2" > /var/run/km/video ) &
 
 # Moteurs : paramètres du pilote (position mémorisée dans /etc/jffs2/km_ptz), hors tension
 kmmotor init
@@ -36,6 +43,21 @@ HK=$J/dropbear_ed25519
 [ -s $HK ] || dropbearkey -t ed25519 -f $HK >/dev/null 2>&1 || HK=/var/run/km/hk
 [ -s $HK ] || dropbearkey -t ed25519 -f $HK >/dev/null 2>&1
 dropbear -r $HK -s -g -p 22
+
+# Page web de réglage (busybox httpd, /usr/km/www) : port 80 ; mot de passe facultatif (WEB_UTILISATEUR,
+# WEB_MDP de km.conf). En mode réveil à distance, la puce refuse les connexions entrantes : la page
+# passe alors par le tunnel (TUNNEL_WEB). Une page ouverte garde la caméra éveillée (hold/web, 60 s
+# après la dernière requête), dans la limite de MAX_EVEIL.
+( [ -r $K/km.conf ] && . $K/km.conf
+  : > /var/run/km/httpd.conf
+  [ -n "$WEB_UTILISATEUR" ] && [ -n "$WEB_MDP" ] && echo "/:$WEB_UTILISATEUR:$WEB_MDP" > /var/run/km/httpd.conf
+  chmod 600 /var/run/km/httpd.conf
+  httpd -p 80 -h $K/www -c /var/run/km/httpd.conf )
+( while sleep 15; do
+    [ -e /var/run/km/hold/web ] || continue
+    t=$(cut -d. -f1 /proc/uptime); v=$(cat /var/run/km/web.vu 2>/dev/null || echo 0)
+    [ $((t - v)) -gt 60 ] && rm -f /var/run/km/hold/web
+  done ) &
 
 # Maintenance : en mode réveil à distance, la puce ne laisse rien entrer ; la caméra ouvre elle-même
 # un tunnel SSH inversé (TUNNEL de km.conf) qui rend son SSH sur le localhost du serveur.

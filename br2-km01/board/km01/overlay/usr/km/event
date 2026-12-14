@@ -70,7 +70,7 @@ if [ "$EV" = net ]; then
     ntpd -n -q -p "${NTP_SERVEUR:-$GW}" >/dev/null 2>&1 && touch $R/ntp
   fi
   # Découverte Home Assistant (une fois par version : marque dans la partition de configuration)
-  if [ ! -e /etc/jffs2/km_ha11 ]; then
+  if [ ! -e /etc/jffs2/km_ha12 ]; then
     D='"device":{"identifiers":["'$TOPIC'"],"name":"Caméra '$TOPIC'","manufacturer":"Anyka","model":"KM01, firmware maison"}'
     H=homeassistant
     pub $H/camera/$TOPIC/config '{"name":"Photo","unique_id":"'$TOPIC'_photo","topic":"'$TOPIC'/photo",'"$D"'}' -r &&
@@ -117,10 +117,11 @@ FIN
     done &&
     pub $H/binary_sensor/${TOPIC}_continu/config '{"name":"Éveil continu actif","unique_id":"'$TOPIC'_continu","state_topic":"'$TOPIC'/continu","icon":"mdi:white-balance-sunny",'"$D"'}' -r &&
     pub $H/text/${TOPIC}_ntp/config '{"name":"Serveur NTP","unique_id":"'$TOPIC'_ntp","command_topic":"'$TOPIC'/ntp/set","state_topic":"'$TOPIC'/ntp","max":64,"retain":true,"entity_category":"config","icon":"mdi:clock-check-outline",'"$D"'}' -r &&
+    pub $H/switch/${TOPIC}_osd/config '{"name":"Horodatage","unique_id":"'$TOPIC'_osd","command_topic":"'$TOPIC'/osd/set","state_topic":"'$TOPIC'/osd","retain":true,"entity_category":"config","icon":"mdi:clock-digital",'"$D"'}' -r &&
     pub $H/switch/${TOPIC}_sd/config '{"name":"Copie des clips sur carte SD","unique_id":"'$TOPIC'_sd","command_topic":"'$TOPIC'/sd/set","state_topic":"'$TOPIC'/sd","retain":true,"entity_category":"config","icon":"mdi:sd",'"$D"'}' -r &&
     pub $H/sensor/${TOPIC}_sd_libre/config '{"name":"Carte SD","unique_id":"'$TOPIC'_sd_libre","state_topic":"'$TOPIC'/sd_libre","unit_of_measurement":"Mo","entity_category":"diagnostic","icon":"mdi:micro-sd",'"$D"'}' -r &&
     /usr/km/presets ha &&
-    touch /etc/jffs2/km_ha11 && rm -f /etc/jffs2/km_ha[1-9] /etc/jffs2/km_ha10
+    touch /etc/jffs2/km_ha12 && rm -f /etc/jffs2/km_ha[1-9] /etc/jffs2/km_ha1[01]
   fi
   /usr/km/etat
   # Micro : pilote ak_pcm chargé seulement une fois le réseau établi (jamais pendant l'initialisation
@@ -155,6 +156,7 @@ done
 JSON="$JSON}"
 case "$EV" in power|wake) R_=-r ;; *) R_= ;; esac   # retenus : la page web et HA les voient après coup
 pub "$TOPIC/$EV" "$JSON" $R_
+[ -n "$R_" ] && echo "$JSON" > $R/$EV.json           # pour la page web
 [ -n "$PHOTO" ] && pub "$TOPIC/photo" -f "$PHOTO" -r
 # au réveil, le micro démarre avec le réseau : on l'attend (3 s au plus) pour que le clip ait le son
 if [ "$WANT_CLIP" = 1 ] && [ "$(cat /etc/jffs2/km_son 2>/dev/null)" != off ]; then

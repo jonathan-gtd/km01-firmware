@@ -1,0 +1,22 @@
+#!/bin/sh
+# État pour la page web (JSON) : etat.json + positions, batterie, réveil, système.
+# Chaque appel garde la caméra éveillée pendant 60 s (hold/web, retiré par start).
+R=/var/run/km
+cut -d. -f1 /proc/uptime > $R/web.vu; touch $R/hold/web
+[ -s $R/etat.json ] || /usr/km/etat >/dev/null 2>&1
+E=$(cat $R/etat.json 2>/dev/null); E=${E%\}}; [ -n "$E" ] || E='{"t":0'
+P=$(awk '{ $1 = ""; $2 = ""; sub(/^  /, ""); gsub(/["\\]/, ""); printf ",\"%s\"", $0 }' /etc/jffs2/km_presets 2>/dev/null)
+set -- $(cat $R/batterie 2>/dev/null)
+B="{\"pct\":${1:-null},\"usb\":${2:-null},\"chasta\":${3:-null}}"
+MAX=$([ -r /usr/km/km.conf ] && . /usr/km/km.conf 2>/dev/null; echo "${MAX_EVEIL:-600}")
+j() { [ -s "$1" ] && cat "$1" || echo null; }
+echo "Content-Type: application/json"
+echo "Cache-Control: no-store"
+echo
+printf '%s,"presets":["Centre"%s],"preset":"%s","batterie":%s,"power":%s,"wake":%s,' \
+  "$E" "$P" "$(cat $R/preset 2>/dev/null || echo —)" "$B" "$(j $R/power.json)" "$(j $R/wake.json)"
+printf '"systeme":{"version":"%s","uptime":%s,"heure":%s,"heure_ok":%s,"max_eveil":%s,"dev":%s,"reseau":%s,"memoire_libre":%s}}\n' \
+  "$(cat /usr/km/version 2>/dev/null)" "$(cut -d. -f1 /proc/uptime)" "$(date +%s)" \
+  "$([ -e $R/ntp ] && echo true || echo false)" "$MAX" \
+  "$([ -e /etc/jffs2/km_dev ] && echo true || echo false)" "$([ -e $R/net ] && echo true || echo false)" \
+  "$(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)"

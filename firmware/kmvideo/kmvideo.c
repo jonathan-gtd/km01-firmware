@@ -10,6 +10,7 @@
  *         clip <secondes> <base>                         clip local <base>.h265 + <base>.wav (carte SD),
  *                                                        prolongé par une nouvelle demande
  *         audio on [gain] | audio off                    micro (kmaudio) mis en mémoire tampon avec l'image
+ *         osd on [échelle 2|4] | osd off                 horodatage incrusté (heure locale, TZ)
  *         rtsp fin <secondes>                            donne une fin à un flux sans fin
  *         rtsp <url> <secondes> [pre] | rtsp stop        flux publié vers go2rtc (0 s : sans fin ; pre :
  *                                                        pré-enregistrement, sinon direct à peu de retard)
@@ -785,6 +786,189 @@ static int jpeg_snap(const char *path)
     return -1;
 }
 
+/* ------------------------------------------------------- horodatage (OSD)
+ * Incrustation par le post-traitement du noyau (ak_pp), protocole de l'app.out d'origine
+ * (libmpi_osd, ak_vpss_osd_set_param) : voir firmware/kmosd/kmosd.c. Mémoire par /dev/ion (trois
+ * tampons à la suite), commandes sur /dev/pp-0-0-0 (flux principal, donc vidéo, clips et photos).
+ * /dev/pp-0-0-0 n'est JAMAIS refermé : en démarrage rapide, sa fermeture démonte la chaîne vidéo.
+ * 4 bits par point (indices de palette : 0 transparent, 1 blanc, 2 noir) ; échelle paire, donc
+ * chaque octet porte deux points identiques. Heure locale (TZ), rafraîchie chaque seconde.
+ */
+/* police 8×16 du noyau Linux (drivers/video/console/font_8x16.c, GPL-2.0), caractères "0123456789/:- " */
+static const char OSD_CAR[] = "0123456789/:- ";
+static const uint8_t OSD_POLICE[14][16] = {
+    { 0x00, 0x00, 0x38, 0x6c, 0xc6, 0xc6, 0xd6, 0xd6, 0xc6, 0xc6, 0x6c, 0x38, 0x00, 0x00, 0x00, 0x00 },   /* '0' */
+    { 0x00, 0x00, 0x18, 0x38, 0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7e, 0x00, 0x00, 0x00, 0x00 },   /* '1' */
+    { 0x00, 0x00, 0x7c, 0xc6, 0x06, 0x0c, 0x18, 0x30, 0x60, 0xc0, 0xc6, 0xfe, 0x00, 0x00, 0x00, 0x00 },   /* '2' */
+    { 0x00, 0x00, 0x7c, 0xc6, 0x06, 0x06, 0x3c, 0x06, 0x06, 0x06, 0xc6, 0x7c, 0x00, 0x00, 0x00, 0x00 },   /* '3' */
+    { 0x00, 0x00, 0x0c, 0x1c, 0x3c, 0x6c, 0xcc, 0xfe, 0x0c, 0x0c, 0x0c, 0x1e, 0x00, 0x00, 0x00, 0x00 },   /* '4' */
+    { 0x00, 0x00, 0xfe, 0xc0, 0xc0, 0xc0, 0xfc, 0x06, 0x06, 0x06, 0xc6, 0x7c, 0x00, 0x00, 0x00, 0x00 },   /* '5' */
+    { 0x00, 0x00, 0x38, 0x60, 0xc0, 0xc0, 0xfc, 0xc6, 0xc6, 0xc6, 0xc6, 0x7c, 0x00, 0x00, 0x00, 0x00 },   /* '6' */
+    { 0x00, 0x00, 0xfe, 0xc6, 0x06, 0x06, 0x0c, 0x18, 0x30, 0x30, 0x30, 0x30, 0x00, 0x00, 0x00, 0x00 },   /* '7' */
+    { 0x00, 0x00, 0x7c, 0xc6, 0xc6, 0xc6, 0x7c, 0xc6, 0xc6, 0xc6, 0xc6, 0x7c, 0x00, 0x00, 0x00, 0x00 },   /* '8' */
+    { 0x00, 0x00, 0x7c, 0xc6, 0xc6, 0xc6, 0x7e, 0x06, 0x06, 0x06, 0x0c, 0x78, 0x00, 0x00, 0x00, 0x00 },   /* '9' */
+    { 0x00, 0x00, 0x00, 0x00, 0x02, 0x06, 0x0c, 0x18, 0x30, 0x60, 0xc0, 0x80, 0x00, 0x00, 0x00, 0x00 },   /* '/' */
+    { 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 },   /* ':' */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },   /* '-' */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },   /* ' ' */
+};
+
+#define PP_IOC        0xc0cc5616u
+#define OSD_PALETTE   0x40045001u
+#define OSD_ZONE      0x40045003u
+#define OSD_AFFICHER  0x40045004u
+#define OSD_SUIVANT   0x80045005u
+#define ION_ALLOC     0xc01c4900u
+#define ION_SHARE     0xc0084904u
+#define OSD_NCAR      19                 /* « 14/12/2026 08:57:03 » */
+#define OSD_COL       (OSD_NCAR * 8 + 2) /* cases de la grille de police, bord compris */
+#define OSD_LIG       (16 + 2)
+
+struct osd_zone {
+    uint32_t sous_canal, region, un, taille;
+    uint16_t x, y, l, h;
+    uint32_t format;
+    uint16_t bpp, pad;
+    uint32_t phys, virt;
+    uint8_t reste[0x80 - 0x28];
+};
+
+static int g_pp = -1, g_osd = 0, g_osd_e = 2;
+static uint8_t *g_osd_mem, *g_osd_cur;
+static uint32_t g_osd_phys, g_osd_taille;
+static struct osd_zone g_osd_z;
+static time_t g_osd_t;
+
+static int pp_cmd(uint32_t cmd, void *p)
+{
+    uint8_t b[0xcc];
+    memset(b, 0, sizeof b);
+    uint32_t un = 1;
+    memcpy(b, &un, 4);
+    memcpy(b + 0x2c, &cmd, 4);
+    memcpy(b + 0x30, &p, sizeof p);
+    return ioctl(g_pp, PP_IOC, b);
+}
+
+static uint32_t ayuv(unsigned a, int r, int g, int b)
+{
+    int y = (r * 0x132 + g * 0x259 + b * 0x75) >> 10;
+    int u = ((-0xad * r - 0x153 * g + 0x200 * b) >> 10) + 128;
+    int v = ((0x200 * r - 0x1ad * g - 0x53 * b) >> 10) + 128;
+    y = y > 255 ? 255 : y; u = u < 0 ? 0 : u > 255 ? 255 : u; v = v < 0 ? 0 : v > 255 ? 255 : v;
+    return (uint32_t)a << 24 | (uint32_t)y << 16 | (uint32_t)u << 8 | (uint32_t)v;
+}
+
+/* tampon suivant (le noyau affiche l'autre) */
+static int osd_suivant(void)
+{
+    struct osd_zone s;
+    memset(&s, 0, sizeof s);
+    s.sous_canal = 0;
+    if (pp_cmd(OSD_SUIVANT, &s) < 0 || s.phys < g_osd_phys || s.phys + g_osd_taille > g_osd_phys + 3 * g_osd_taille) {
+        LOG("osd : tampon suivant : %s", strerror(errno));
+        return -1;
+    }
+    g_osd_cur = g_osd_mem + (s.phys - g_osd_phys);
+    g_osd_z.phys = s.phys;
+    g_osd_z.virt = s.virt;
+    return 0;
+}
+
+static int osd_init(int e)
+{
+    if (g_pp >= 0) return 0;
+    int l = OSD_COL * e, h = OSD_LIG * e;
+    g_osd_taille = (uint32_t)l * h / 2;
+    int ion = open("/dev/ion", O_RDWR);
+    if (ion < 0) { LOG("osd : /dev/ion : %s", strerror(errno)); return -1; }
+    struct { uint32_t len, align, heaps, flags, handle, phys, res; } al = { 3 * g_osd_taille, 0x20, 0xff, 3, 0, 0, 0 };
+    struct { uint32_t handle; int fd; } sh;
+    if (ioctl(ion, ION_ALLOC, &al) < 0) { LOG("osd : ion : %s", strerror(errno)); close(ion); return -1; }
+    sh.handle = al.handle; sh.fd = -1;
+    if (ioctl(ion, ION_SHARE, &sh) < 0) { LOG("osd : ion : %s", strerror(errno)); close(ion); return -1; }
+    g_osd_mem = mmap(NULL, 3 * g_osd_taille, PROT_READ | PROT_WRITE, MAP_SHARED, sh.fd, 0);
+    if (g_osd_mem == MAP_FAILED) { LOG("osd : mmap : %s", strerror(errno)); close(ion); return -1; }
+    memset(g_osd_mem, 0, 3 * g_osd_taille);
+    g_osd_phys = al.phys;
+    g_pp = open("/dev/pp-0-0-0", O_RDWR);         /* jamais refermé (voir plus haut) */
+    if (g_pp < 0) { LOG("osd : /dev/pp-0-0-0 : %s", strerror(errno)); return -1; }
+    uint32_t pal[32] = {0};
+    pal[1] = ayuv(0xff, 255, 255, 255);
+    pal[2] = ayuv(0xff, 0, 0, 0);
+    memset(&g_osd_z, 0, sizeof g_osd_z);
+    g_osd_z.un = 1; g_osd_z.taille = 3 * g_osd_taille;
+    g_osd_z.x = 32; g_osd_z.y = 32; g_osd_z.l = (uint16_t)l; g_osd_z.h = (uint16_t)h;
+    g_osd_z.format = 2; g_osd_z.bpp = 2;
+    g_osd_z.phys = g_osd_phys; g_osd_z.virt = (uint32_t)(uintptr_t)g_osd_mem;
+    if (pp_cmd(OSD_PALETTE, pal) < 0 || pp_cmd(OSD_ZONE, &g_osd_z) < 0) { LOG("osd : zone : %s", strerror(errno)); return -1; }
+    g_osd_z.taille = g_osd_taille;
+    g_osd_e = e;
+    if (osd_suivant() < 0) return -1;
+    LOG("osd : zone %dx%d en (32,32), échelle %d", l, h, e);
+    return 0;
+}
+
+/* dessine le texte (vide : zone transparente) dans le tampon courant, l'affiche, prend le suivant */
+static void osd_dessiner(const char *texte)
+{
+    static uint8_t g[OSD_LIG][OSD_COL];
+    int e = g_osd_e, l = OSD_COL * e;
+    memset(g, 0, sizeof g);
+    for (int c = 0; texte[c] && c < OSD_NCAR; c++) {
+        const char *k = strchr(OSD_CAR, texte[c]);
+        if (!k) continue;
+        const uint8_t *gl = OSD_POLICE[k - OSD_CAR];
+        for (int j = 0; j < 16; j++)
+            for (int i = 0; i < 8; i++)
+                if (gl[j] & (0x80 >> i)) g[1 + j][1 + c * 8 + i] = 1;
+    }
+    for (int j = 0; j < OSD_LIG; j++)               /* contour noir autour du blanc */
+        for (int i = 0; i < OSD_COL; i++) {
+            if (g[j][i] == 1) continue;
+            for (int dj = -1; dj <= 1 && !g[j][i]; dj++)
+                for (int di = -1; di <= 1; di++) {
+                    int y = j + dj, x = i + di;
+                    if (y >= 0 && y < OSD_LIG && x >= 0 && x < OSD_COL && g[y][x] == 1) { g[j][i] = 2; break; }
+                }
+        }
+    for (int j = 0; j < OSD_LIG * e; j++) {
+        uint8_t *ligne = g_osd_cur + (size_t)j * (l / 2);
+        for (int i = 0; i < OSD_COL; i++) {
+            uint8_t v = g[j / e][i];
+            memset(ligne + i * e / 2, v | v << 4, (size_t)e / 2);
+        }
+    }
+    if (pp_cmd(OSD_AFFICHER, &g_osd_z) < 0) { LOG("osd : affichage : %s", strerror(errno)); return; }
+    osd_suivant();
+}
+
+static void osd_tick(void)
+{
+    if (g_pp < 0 || !g_osd) return;
+    time_t t = time(NULL);
+    if (t == g_osd_t) return;
+    g_osd_t = t;
+    struct tm tm;
+    char txt[32];
+    localtime_r(&t, &tm);
+    if (tm.tm_year < 124) { osd_dessiner(""); return; }        /* heure pas encore réglée */
+    strftime(txt, sizeof txt, "%d/%m/%Y %H:%M:%S", &tm);
+    osd_dessiner(txt);
+}
+
+static void osd_commande(int on, int e)
+{
+    if (on) {
+        if (osd_init(e == 4 ? 4 : 2) < 0) return;
+        g_osd = 1; g_osd_t = 0;
+        osd_tick();
+    } else if (g_pp >= 0) {
+        g_osd = 0;
+        osd_dessiner("");
+    }
+}
+
 /* --------------------------------------------------------------- service */
 
 static void commande(char *ligne)
@@ -805,6 +989,10 @@ static void commande(char *ligne)
         LOG("micro arrêté");
     } else if (sscanf(ligne, "audio on %d", &s) == 1 || !strcmp(ligne, "audio on")) {
         audio_on(strcmp(ligne, "audio on") ? s : 5);
+    } else if (sscanf(ligne, "osd on %d", &s) == 1 || !strcmp(ligne, "osd on")) {
+        osd_commande(1, strcmp(ligne, "osd on") ? s : 2);
+    } else if (!strcmp(ligne, "osd off")) {
+        osd_commande(0, 0);
     } else if (*ligne) {
         LOG("commande inconnue : %s", ligne);
     }
@@ -867,6 +1055,7 @@ static int daemon_main(void)
         while (waitpid(-1, NULL, WNOHANG) > 0) {}     /* crochets /usr/km/flux terminés */
         if (g_clip && now >= g_clip_end) clip_finish();
         if (now - dernier > 5000) { LOG("aucune image depuis 5 s"); dernier = now; }
+        osd_tick();
 
         struct pollfd pf = { ff, POLLIN, 0 };
         if (poll(&pf, 1, n || g_rtsp_fd >= 0 ? (n ? 0 : 5) : 20) > 0) {

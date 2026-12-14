@@ -1,7 +1,8 @@
 #!/bin/sh
 # SSH de secours : tunnel inversé vers un serveur SSH (TUNNEL, TUNNEL_PORT de km.conf), qui rend le
-# SSH de la caméra sur son localhost:TUNNEL_PORT. Nécessaire en mode réveil à distance, où la puce
-# Wi-Fi refuse les connexions entrantes. Relancé s'il tombe, tant que la caméra est éveillée.
+# SSH de la caméra sur son localhost:TUNNEL_PORT, et la page web sur TUNNEL_WEB s'il est donné.
+# Nécessaire en mode réveil à distance, où la puce Wi-Fi refuse les connexions entrantes.
+# Relancé s'il tombe, tant que la caméra est éveillée.
 PATH=/usr/bin:/usr/sbin:/bin:/sbin
 export HOME=/var/root               # lancé au démarrage avec HOME=/ : dbclient y chercherait known_hosts
 [ -r /usr/km/km.conf ] && . /usr/km/km.conf
@@ -15,8 +16,14 @@ if [ -r /usr/km/known_hosts ]; then cp /usr/km/known_hosts /var/root/.ssh/known_
 else Y=-y; echo "km : tunnel sans known_hosts, clé d'hôte acceptée à la première connexion" >> /tmp/km.log; fi
 COMPTE=${TUNNEL%@*}; HOTE=${TUNNEL#*@}; P=22
 case "$HOTE" in *:*) P=${HOTE##*:}; HOTE=${HOTE%:*} ;; esac
-while :; do
-  [ -e /var/run/km/net ] || { sleep 2; continue; }
-  dbclient -N -T $Y -K 30 -o ExitOnForwardFailure=yes -o BatchMode=yes -i $K -p "$P" -R "${TUNNEL_PORT:-2222}:127.0.0.1:22" "$COMPTE@$HOTE" >/dev/null 2>&1
-  sleep 20
-done
+# une connexion par renvoi : un renvoi refusé (ExitOnForwardFailure) ne coupe pas l'autre
+boucle() {
+  while :; do
+    [ -e /var/run/km/net ] || { sleep 2; continue; }
+    dbclient -N -T $Y -K 30 -o ExitOnForwardFailure=yes -o BatchMode=yes -i $K -p "$P" -R "$1" "$COMPTE@$HOTE" >/dev/null 2>&1
+    sleep 20
+  done
+}
+# page web (TUNNEL_WEB=<adresse>:<port> côté serveur, par exemple la passerelle du réseau Docker du proxy)
+[ -n "$TUNNEL_WEB" ] && boucle "$TUNNEL_WEB:127.0.0.1:80" &
+boucle "${TUNNEL_PORT:-2222}:127.0.0.1:22"

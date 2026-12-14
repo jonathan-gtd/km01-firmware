@@ -1,0 +1,14 @@
+#!/bin/sh
+# Photo JPEG prise à l'instant (kmvideo), pour l'image de la page web.
+R=/var/run/km
+F=/tmp/web.$$.jpg
+cut -d. -f1 /proc/uptime > $R/web.vu; touch $R/hold/web
+trap 'rm -f $F' EXIT
+[ -p $R/video ] && echo "snap $F" > $R/video
+i=0; while [ ! -e $F ] && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
+if [ -e $F ]; then
+  printf 'Content-Type: image/jpeg\r\nContent-Length: %s\r\nCache-Control: no-store\r\n\r\n' "$(wc -c < $F)"
+  cat $F
+else
+  printf 'Status: 503 Service Unavailable\r\nContent-Type: text/plain\r\n\r\npas de photo\n'
+fi

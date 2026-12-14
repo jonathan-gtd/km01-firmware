@@ -31,8 +31,14 @@ et envoie sa vidéo à **Frigate** (go2rtc), tout en gardant la veille qui fait 
 - **Éveil continu au soleil** (option) : batterie pleine et panneau qui charge, la caméra reste
   éveillée et filme en continu ; seuils de batterie et de hauteur du soleil réglables dans HA.
 - **Copie des clips sur la carte SD** (option) : image `.h265` et son `.wav` par détection.
+- **Horodatage incrusté** dans l'image (vidéo, clips, photos), en heure locale (`FUSEAU`), par le
+  post-traitement du noyau ; interrupteur dans HA et sur la page. Protocole OSD relevé : `firmware/kmosd`.
+- **Page web de réglage** servie par la caméra (busybox httpd, port 80) : image, moteurs, positions,
+  éclairage, détection, énergie, système, journal ; mêmes réglages que dans HA, synchronisés dans les
+  deux sens. Une page ouverte garde la caméra éveillée. Mot de passe facultatif (`WEB_UTILISATEUR`,
+  `WEB_MDP`) ; en mode réveil à distance, elle passe par le tunnel SSH (`TUNNEL_WEB`).
 - **Réveil à distance** (option) : avec [kmcloud](https://github.com/jonathan-gtd/kmcloud), petit
-  serveur local qui remplace le cloud pour la puce Wi-Fi ; il fournit aussi une page web de réglage.
+  serveur local qui remplace le cloud pour la puce Wi-Fi.
 - **Maintenance** : SSH (clé seulement), tunnel SSH inversé vers un serveur de votre choix (la puce
   refuse les connexions entrantes en mode réveil à distance), mise à jour par SSH, et **récupération
   par carte SD** sans démonter la caméra.
@@ -45,7 +51,8 @@ modules ISP / encodeur / capteur, firmware interne de la puce Wi-Fi.
 | Chemin | Rôle |
 |---|---|
 | `firmware/kmpower/` | démon d'alimentation : protocole avec le microcontrôleur de la puce Wi-Fi, veille, réveil, Wi-Fi, réveil à distance |
-| `firmware/kmvideo/` | encodeurs du noyau : photo JPEG, mémoire tampon, flux RTSP publié, clips sur carte SD |
+| `firmware/kmvideo/` | encodeurs du noyau : photo JPEG, mémoire tampon, flux RTSP publié, clips sur carte SD, horodatage |
+| `firmware/kmosd/` | outil d'essai de l'incrustation (OSD) : protocole ak_pp / ion relevé dans l'appli d'origine |
 | `firmware/kmaudio/` | haut-parleur (sirène, bips, WAV) et micro |
 | `firmware/kmmotor/` | moteurs pas à pas : positions, rattrapage du jeu, calibrage par butées |
 | `firmware/kmpub/` | client MQTT statique (publication, abonnement) |
@@ -64,7 +71,7 @@ Les réglages propres à une installation vont dans `firmware/secrets/` (hors d�
 |---|---|
 | `wifi.conf` | réseau Wi-Fi |
 | `mqtt.conf` | courtier MQTT, nom de l'appareil |
-| `km.conf` | go2rtc (`RTSP_URL`), Frigate, batterie, éveil au soleil, NTP, tunnel SSH, carte SD |
+| `km.conf` | go2rtc (`RTSP_URL`), Frigate, batterie, éveil au soleil, NTP, tunnel SSH, page web, carte SD |
 | `lieu.conf` | latitude et longitude (soleil) |
 | `cloud.conf` | facultatif : réveil à distance par kmcloud |
 | `authorized_keys`, `known_hosts`, `console.hash` | clés SSH, clé d'hôte du serveur du tunnel, mot de passe de la console série |

@@ -17,6 +17,9 @@
 !/firmware/kmvideo/
 /firmware/kmvideo/*
 !/firmware/kmvideo/kmvideo.c
+!/firmware/kmosd/
+/firmware/kmosd/*
+!/firmware/kmosd/kmosd.c
 !/firmware/kmpub/
 /firmware/kmpub/*
 !/firmware/kmpub/kmpub.c
